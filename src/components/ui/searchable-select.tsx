@@ -201,8 +201,14 @@ export const SearchableSelect = React.memo(function SearchableSelect({
 
   const exactMatch = React.useMemo(() => {
     if (!searchQuery) return true;
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
     return options.some(
-      (opt) => opt.label.toLowerCase() === searchQuery.toLowerCase(),
+      (opt) =>
+        opt.label.toLowerCase() === q ||
+        String(opt.value).toLowerCase() === q ||
+        String(opt.uiPartNo || "").toLowerCase() === q ||
+        String(opt.uiMasterPart || "").toLowerCase() === q,
     );
   }, [options, searchQuery]);
 
@@ -560,9 +566,32 @@ export const SearchableSelect = React.memo(function SearchableSelect({
     }
 
     if (e.key === "Enter") {
+      e.preventDefault();
+      e.stopPropagation();
+      const q = searchQuery.trim();
+      const qLower = q.toLowerCase();
+      // Prefer exact identity match (label / part nos / value).
+      const exactOption = q
+        ? options.find(
+            (opt) =>
+              opt.label.toLowerCase() === qLower ||
+              String(opt.value).toLowerCase() === qLower ||
+              String(opt.uiPartNo || "").toLowerCase() === qLower ||
+              String(opt.uiMasterPart || "").toLowerCase() === qLower,
+          )
+        : undefined;
+      if (exactOption) {
+        handleSelect(exactOption.value);
+        return;
+      }
+      // Create-capable fields (e.g. shelf "01"): create instead of binding a
+      // partial like "10". Normal item dropdowns have no create — fall through.
+      if ((allowCustom || onCreate) && q && !exactMatch) {
+        handleCreateNew(q);
+        return;
+      }
+      // Select highlighted / first filtered option (Purchase Import item, etc.).
       if (isOpen && len > 0) {
-        e.preventDefault();
-        e.stopPropagation();
         const hi = Math.min(
           Math.max(highlightIndexRef.current, 0),
           len - 1,
@@ -570,14 +599,8 @@ export const SearchableSelect = React.memo(function SearchableSelect({
         handleSelect(filteredOptions[hi].value);
         return;
       }
-      if (filteredOptions.length > 0 && searchQuery) {
-        e.preventDefault();
-        e.stopPropagation();
+      if (len > 0 && q) {
         handleSelect(filteredOptions[0].value);
-      } else if ((allowCustom || onCreate) && searchQuery && !exactMatch) {
-        e.preventDefault();
-        e.stopPropagation();
-        handleCreateNew(searchQuery);
       }
     } else if (e.key === "Escape") {
       e.preventDefault();

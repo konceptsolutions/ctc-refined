@@ -585,11 +585,20 @@ export const AdjustItem = () => {
         const selected = parts.find((p) => p.id === selectedPartId);
         if (selected) list = [selected, ...list];
       }
-      const options = list.map((p) => ({
-        value: p.id,
-        label: formatPartOptionLabel(p, includeDescription),
-        ...buildPartSearchableSelectFields(p),
-      }));
+      const options = list.map((p) => {
+        const desc = (p.description || "")
+          .replace(/\(Grade:\s*[^)]+\)/gi, "")
+          .trim();
+        return {
+          value: p.id,
+          label: formatPartOptionLabel(p, includeDescription),
+          // SearchableSelect shows PartIdentityBadges (not label) when ui fields
+          // are set — pass brand/description as option fields so they still appear.
+          description: includeDescription && desc ? desc : undefined,
+          listOnlyDescription: p.brand || undefined,
+          ...buildPartSearchableSelectFields(p),
+        };
+      });
       if (
         selectedPartId &&
         fallbackLabel &&

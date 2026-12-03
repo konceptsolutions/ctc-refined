@@ -8710,7 +8710,7 @@ router.post("/shelves", async (req: Request, res: Response) => {
   try {
     const {
       id,
-      shelfNo,
+      shelfNo: shelfNoRaw,
       rackId,
       description,
       status,
@@ -8724,9 +8724,13 @@ router.post("/shelves", async (req: Request, res: Response) => {
       updatedAt?: string;
     } = req.body;
 
+    // Keep as plain text (preserve leading zeros like "01"; never Number()).
+    const shelfNo = String(shelfNoRaw ?? "").trim();
+
     console.log("[SHELF CREATE] Received request:", {
       id,
       shelfNo,
+      shelfNoRaw,
       rackId,
       description,
       status,
@@ -8801,10 +8805,12 @@ router.post("/shelves", async (req: Request, res: Response) => {
 // NEW TEST ENDPOINT - Create shelf with proper ID generation
 router.post("/shelves/create-new", async (req: Request, res: Response) => {
   try {
-    const { shelfNo, rackId, description, status } = req.body;
+    const { shelfNo: shelfNoRaw, rackId, description, status } = req.body;
+    const shelfNo = String(shelfNoRaw ?? "").trim();
 
     console.log("[SHELF CREATE NEW] Received request:", {
       shelfNo,
+      shelfNoRaw,
       rackId,
       description,
       status,
@@ -8873,7 +8879,11 @@ router.post("/shelves/create-new", async (req: Request, res: Response) => {
 router.put("/shelves/:id", async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
-    const { shelfNo, description, status } = req.body;
+    const { shelfNo: shelfNoRaw, description, status } = req.body;
+    const shelfNo = String(shelfNoRaw ?? "").trim();
+    if (!shelfNo) {
+      return res.status(400).json({ error: "Shelf number is required" });
+    }
 
     const shelf = await prisma.shelf.update({
       where: { id },

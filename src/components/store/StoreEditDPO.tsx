@@ -179,12 +179,21 @@ const RackCombobox = ({ racks, value, storeId, onChange, onRackCreated }: RackCo
       setHighlighted((h) => Math.max(h - 1, -1));
     } else if (e.key === "Enter") {
       e.preventDefault();
-      if (highlighted >= 0 && filtered[highlighted]) {
-        onChange(filtered[highlighted].id);
+      const q = search.trim();
+      const exact = filtered.find(
+        (r) => r.codeNo.toLowerCase() === q.toLowerCase(),
+      );
+      // Prefer exact match, then create — never bind partials (e.g. "10" for "01"/"1").
+      if (exact) {
+        onChange(exact.id);
         setOpen(false);
         setSearch("");
       } else if (showCreate) {
         handleCreate();
+      } else if (highlighted >= 0 && filtered[highlighted]) {
+        onChange(filtered[highlighted].id);
+        setOpen(false);
+        setSearch("");
       }
     } else if (e.key === "Escape") {
       setOpen(false);
@@ -276,6 +285,9 @@ const RackCombobox = ({ racks, value, storeId, onChange, onRackCreated }: RackCo
           onChange={(e) => { setSearch(e.target.value); setHighlighted(-1); }}
           onKeyDown={handleKeyDown}
           placeholder="Search..."
+          inputMode="text"
+          autoComplete="off"
+          spellCheck={false}
           className="w-full h-8 rounded-md border border-primary bg-background px-2.5 py-1 text-xs focus:outline-none"
         />
       ) : (
@@ -383,12 +395,21 @@ const ShelfCombobox = ({ shelves, value, rackId, disabled, onChange, onShelfCrea
       setHighlighted((h) => Math.max(h - 1, -1));
     } else if (e.key === "Enter") {
       e.preventDefault();
-      if (highlighted >= 0 && filtered[highlighted]) {
-        onChange(filtered[highlighted].id);
+      const q = search.trim();
+      const exact = filtered.find(
+        (s) => s.shelfNo.toLowerCase() === q.toLowerCase(),
+      );
+      // Prefer exact match, then create — never bind partials like "10" for "01"/"1".
+      if (exact) {
+        onChange(exact.id);
         setOpen(false);
         setSearch("");
       } else if (showCreate) {
         handleCreate();
+      } else if (highlighted >= 0 && filtered[highlighted]) {
+        onChange(filtered[highlighted].id);
+        setOpen(false);
+        setSearch("");
       }
     } else if (e.key === "Escape") {
       setOpen(false);
@@ -406,9 +427,10 @@ const ShelfCombobox = ({ shelves, value, rackId, disabled, onChange, onShelfCrea
     if (!search.trim() || !rackId) return;
     setCreating(true);
     try {
-      const res = await apiClient.createShelf({ shelfNo: search.trim(), rackId });
+      const shelfNo = String(search ?? "").trim();
+      const res = await apiClient.createShelf({ shelfNo, rackId });
       const data: any = res.data || res;
-      onShelfCreated({ id: data.id, shelfNo: data.shelfNo || search.trim(), rackId });
+      onShelfCreated({ id: data.id, shelfNo: data.shelfNo || shelfNo, rackId });
       onChange(data.id);
       setOpen(false);
       setSearch("");
@@ -492,6 +514,9 @@ const ShelfCombobox = ({ shelves, value, rackId, disabled, onChange, onShelfCrea
           onChange={(e) => { setSearch(e.target.value); setHighlighted(-1); }}
           onKeyDown={handleKeyDown}
           placeholder="Search..."
+          inputMode="text"
+          autoComplete="off"
+          spellCheck={false}
           className="w-full h-8 rounded-md border border-primary bg-background px-2.5 py-1 text-xs focus:outline-none"
         />
       ) : (

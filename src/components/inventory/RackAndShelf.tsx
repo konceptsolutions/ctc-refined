@@ -868,7 +868,15 @@ export const RackAndShelf = () => {
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-1.5">
               <Label className="text-sm">Shelf Name *</Label>
-              <Input value={shelfNo} onChange={(e) => setShelfNo(e.target.value)} placeholder="Enter shelf name" className="text-sm h-9" />
+              <Input
+                value={shelfNo}
+                onChange={(e) => setShelfNo(e.target.value)}
+                placeholder="Enter shelf name"
+                className="text-sm h-9"
+                inputMode="text"
+                autoComplete="off"
+                spellCheck={false}
+              />
             </div>
             <div className="space-y-1.5">
               <Label className="text-sm">Rack *</Label>
@@ -944,7 +952,15 @@ export const RackAndShelf = () => {
             <div className="space-y-2 max-h-[300px] overflow-y-auto">
               {combinedShelfNames.map((n, i) => (
                 <div key={i} className="flex items-center gap-2">
-                  <Input value={n} onChange={(e) => handleUpdateShelfName(i, e.target.value)} placeholder={`Shelf name ${i + 1}`} className="text-sm h-9 flex-1" />
+                  <Input
+                    value={n}
+                    onChange={(e) => handleUpdateShelfName(i, e.target.value)}
+                    placeholder={`Shelf name ${i + 1}`}
+                    className="text-sm h-9 flex-1"
+                    inputMode="text"
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
                   {combinedShelfNames.length > 1 && (
                     <Button type="button" variant="ghost" size="sm" onClick={() => handleRemoveShelfField(i)} className="h-9 w-9 p-0 text-destructive"><Trash className="w-4 h-4" /></Button>
                   )}
@@ -1009,6 +1025,9 @@ export const RackAndShelf = () => {
                     onChange={(e) => handleUpdateBulkShelfRow(index, 'shelfName', e.target.value)}
                     placeholder={`Shelf name ${index + 1}`}
                     className={`text-sm h-9 ${rowErrors[index] ? 'border-destructive focus-visible:ring-destructive' : ''}`}
+                    inputMode="text"
+                    autoComplete="off"
+                    spellCheck={false}
                   />
                   {rowErrors[index] && (
                     <span className="text-[10px] text-destructive font-medium leading-none">
@@ -1209,7 +1228,7 @@ export const RackAndShelf = () => {
                               <div>
                                 <p className="font-medium flex items-center gap-2">
                                   {shelf.shelfNo}
-                                  {shelf.itemsCount && shelf.itemsCount > 0 && (
+                                  {(shelf.itemsCount ?? 0) > 0 && (
                                     <Badge variant="secondary" className="text-xs">
                                       {shelf.itemsCount} items
                                     </Badge>

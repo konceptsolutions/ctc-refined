@@ -154,9 +154,35 @@ export const printSalesInvoicePdf = async (input: SalesInvoicePdfInput) => {
       items.reduce((sum, item) => sum + Number(item.lineTotal || 0), 0),
   );
 
-  const drawHeader = () => {
+  const lineGap = useLetterhead ? 3.1 : 3.5;
+  const rightX = pageW - marginR;
+
+  /**
+   * Customer/meta block in the letterhead content band.
+   * Continuation pages only get a compact line — full customer header must not
+   * repeat on every pre-printed GST sheet (that looked like a duplicated header).
+   */
+  const drawHeader = (opts?: { continuation?: boolean }) => {
     const y = marginT;
     doc.setTextColor(0, 0, 0);
+
+    if (opts?.continuation) {
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(useLetterhead ? 8 : 9);
+      doc.text(
+        `Invoice ${String(input.invoice.invoiceNo || "")} (continued)`,
+        marginL,
+        y,
+      );
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(useLetterhead ? 7 : 8);
+      doc.text(`Print: ${printDateTime}`, rightX, y, { align: "right" });
+      doc.text(`User: ${input.printedBy}`, rightX, y + lineGap, {
+        align: "right",
+      });
+      return;
+    }
+
     doc.setFont("helvetica", "bold");
     doc.setFontSize(useLetterhead ? 9 : 10);
     doc.text(
@@ -168,7 +194,6 @@ export const printSalesInvoicePdf = async (input: SalesInvoicePdfInput) => {
     doc.setFont("helvetica", "normal");
     doc.setFontSize(useLetterhead ? 7 : 8);
     let leftY = y + (useLetterhead ? 3.6 : 4.2);
-    const lineGap = useLetterhead ? 3.1 : 3.5;
     if (input.invoice.customerType === "registered") {
       for (const line of input.customerAddressLines.slice(0, 3)) {
         doc.text(line, marginL, leftY);
@@ -203,10 +228,9 @@ export const printSalesInvoicePdf = async (input: SalesInvoicePdfInput) => {
       }
     }
 
-    const rightX = pageW - marginR;
+    // Page number is stamped after the document is fully built.
     const rightLines = [
       `Print: ${printDateTime}`,
-      "Page 1 of 1",
       String(input.invoice.invoiceNo || ""),
       `Date: ${invoiceDate}`,
       termText
@@ -219,6 +243,12 @@ export const printSalesInvoicePdf = async (input: SalesInvoicePdfInput) => {
     rightLines.forEach((line, idx) => {
       doc.text(line, rightX, y + idx * lineGap, { align: "right" });
     });
+  };
+
+  const startContinuationPage = () => {
+    doc.addPage();
+    drawHeader({ continuation: true });
+    return marginT + (useLetterhead ? 10 : 12);
   };
 
   const body = items.map((item, idx) =>
@@ -297,9 +327,10 @@ export const printSalesInvoicePdf = async (input: SalesInvoicePdfInput) => {
     showHead: "everyPage",
     columnStyles,
     didDrawPage: (data) => {
-      // Header is drawn once above for page 1. Only repeat it when the
-      // item table actually continues onto another page.
-      if (data.pageNumber > 1) drawHeader();
+      // Full customer header is drawn once for page 1. Table overflow pages
+      // only get a compact continuation line (avoids repeating the header on
+      // every pre-printed GST letterhead sheet).
+      if (data.pageNumber > 1) drawHeader({ continuation: true });
     },
     didParseCell: (data: any) => {
       data.cell.styles.fillColor = [255, 255, 255];
@@ -334,25 +365,29 @@ export const printSalesInvoicePdf = async (input: SalesInvoicePdfInput) => {
   }
 
   const totalsW = Math.min(useLetterhead ? 52 : 62, contentW * 0.38);
-  const totalsH = totals.length * (useLetterhead ? 4.4 : 5) + 2;
-  if (y + Math.max(totalsH, 12) > pageH - marginB - (useLetterhead ? 22 : 28)) {
-    doc.addPage();
-    drawHeader();
-    y = marginT + headerHeight;
-  }
-
+  const totRowH = useLetterhead ? 4.4 : 5;
+  const totalsH = totals.length * totRowH + 2;
   doc.setFont("helvetica", "bold");
   doc.setFontSize(useLetterhead ? 7.5 : 8.5);
   const words = doc.splitTextToSize(
     `Rupees:- (${input.currentAmountWords} Only.)`,
     contentW - totalsW - 6,
   );
+  const wordsH = words.length * (useLetterhead ? 3.4 : 4) + 2;
+  // Keep GST totals on the same sheet as the items whenever they fit.
+  // Reserving a large signature band here was forcing a 2nd page (and a
+  // repeated customer header) even for short invoices.
+  if (y + Math.max(totalsH, wordsH) > pageH - marginB) {
+    y = startContinuationPage();
+  }
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(useLetterhead ? 7.5 : 8.5);
   doc.text(words, marginL, y + 3);
 
   let ty = y;
   doc.setFont("helvetica", "normal");
   doc.setFontSize(useLetterhead ? 7 : 8);
-  const totRowH = useLetterhead ? 4.4 : 5;
   totals.forEach(([label, value], idx) => {
     const isLast = idx === totals.length - 1;
     if (isLast) doc.setFont("helvetica", "bold");
@@ -370,7 +405,7 @@ export const printSalesInvoicePdf = async (input: SalesInvoicePdfInput) => {
     doc.setFont("helvetica", "normal");
   });
 
-  y = Math.max(y + words.length * (useLetterhead ? 3.4 : 4), ty) + 4;
+  y = Math.max(y + wordsH, ty) + 4;
   const notes = [
     `Delivered to: ${input.deliveredTo || "-"}`,
     `Remarks: ${input.remarks || "-"}`,
@@ -381,12 +416,11 @@ export const printSalesInvoicePdf = async (input: SalesInvoicePdfInput) => {
   doc.setFontSize(useLetterhead ? 6.5 : 7.5);
   const notesW = gstLetterhead ? contentW - (useLetterhead ? 44 : 48) : contentW;
   const noteLineH = useLetterhead ? 3.0 : 3.4;
+  const sigReserve = gstLetterhead ? (useLetterhead ? 16 : 20) : 0;
   for (const note of notes) {
     const lines = doc.splitTextToSize(note, notesW);
-    if (y + lines.length * noteLineH > pageH - marginB) {
-      doc.addPage();
-      drawHeader();
-      y = marginT + headerHeight;
+    if (y + lines.length * noteLineH + sigReserve > pageH - marginB) {
+      y = startContinuationPage();
     }
     doc.text(lines, marginL, y);
     y += lines.length * noteLineH + (useLetterhead ? 0.8 : 1.2);
@@ -395,7 +429,10 @@ export const printSalesInvoicePdf = async (input: SalesInvoicePdfInput) => {
   if (gstLetterhead) {
     const sigW = useLetterhead ? 38 : 42;
     const sigX = pageW - marginR - sigW;
-    const sigY = Math.min(y, pageH - marginB - (useLetterhead ? 14 : 18));
+    if (y + (useLetterhead ? 14 : 18) > pageH - marginB) {
+      y = startContinuationPage();
+    }
+    const sigY = Math.min(y + 8, pageH - marginB - 6);
     if (signatureUrl) {
       try {
         doc.addImage(
@@ -415,6 +452,19 @@ export const printSalesInvoicePdf = async (input: SalesInvoicePdfInput) => {
     doc.setFontSize(useLetterhead ? 6.5 : 7);
     doc.text("(Authorised Signature)", sigX + sigW / 2, sigY + 4.5, {
       align: "center",
+    });
+  }
+
+  // Correct page numbers after the final page count is known.
+  // Place at the bottom of the content band so it never overlaps the customer meta.
+  const totalPages = doc.getNumberOfPages();
+  for (let page = 1; page <= totalPages; page++) {
+    doc.setPage(page);
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(useLetterhead ? 6.5 : 7);
+    doc.setTextColor(0, 0, 0);
+    doc.text(`Page ${page} of ${totalPages}`, rightX, pageH - marginB + 3.5, {
+      align: "right",
     });
   }
 

@@ -1741,6 +1741,8 @@ class ApiClient {
       method: "POST",
       body: JSON.stringify({
         ...data,
+        // Preserve leading zeros ("01"); never coerce to number.
+        shelfNo: String(data.shelfNo ?? "").trim(),
         id,
         updatedAt: new Date().toISOString(),
       }),
@@ -1757,7 +1759,10 @@ class ApiClient {
   ) {
     return this.request(`/inventory/shelves/${id}`, {
       method: "PUT",
-      body: JSON.stringify(data),
+      body: JSON.stringify({
+        ...data,
+        shelfNo: String(data.shelfNo ?? "").trim(),
+      }),
     });
   }
 

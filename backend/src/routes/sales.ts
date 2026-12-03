@@ -4285,11 +4285,24 @@ async function createInvoiceStockReservationsCore(
   }
 
   for (const item of invoice.SalesInvoiceItem) {
+    // Only reserve what is still pending — never re-reserve already delivered qty.
+    const pendingQty = Math.max(
+      0,
+      Number(item.pendingQty ?? item.orderedQty - item.deliveredQty) || 0,
+    );
+    if (pendingQty <= 0) continue;
+
     const irs = item.InvoiceRackShelf;
     if (irs && irs.length > 0) {
+      // Prefer rack splits, but scale/cap to remaining pending so partial
+      // deliveries cannot recreate full ordered reservations.
+      let remaining = pendingQty;
       for (const loc of irs) {
-        const q = Number(loc.quantity) || 0;
-        if (q <= 0) continue;
+        if (remaining <= 0) break;
+        const locQty = Number(loc.quantity) || 0;
+        if (locQty <= 0) continue;
+        const q = Math.min(locQty, remaining);
+        remaining -= q;
         await db.stockReservation.create({
           data: {
             invoiceId,
@@ -4303,12 +4316,26 @@ async function createInvoiceStockReservationsCore(
           } as any,
         });
       }
+      if (remaining > 0) {
+        await db.stockReservation.create({
+          data: {
+            invoiceId,
+            partId: item.partId,
+            quantity: remaining,
+            status: "reserved",
+            storeId: null,
+            rackId: null,
+            shelfId: null,
+            useUnlocatedStock: !!item.useUnlocatedStock,
+          } as any,
+        });
+      }
     } else {
       await db.stockReservation.create({
         data: {
           invoiceId,
           partId: item.partId,
-          quantity: item.orderedQty,
+          quantity: pendingQty,
           status: "reserved",
           storeId: null,
           rackId: null,
@@ -4317,6 +4344,47 @@ async function createInvoiceStockReservationsCore(
         } as any,
       });
     }
+  }
+}
+
+/** Ensure only the qty being delivered is covered by active reservations. */
+async function ensureReservationsForDeliveryItems(
+  tx: Prisma.TransactionClient,
+  invoiceId: string,
+  deliveryItems: Array<{ invoiceItemId: string; quantity: number }>,
+): Promise<void> {
+  for (const item of deliveryItems) {
+    const qtyNeeded = Number(item.quantity) || 0;
+    if (qtyNeeded <= 0) continue;
+    const invoiceItem = await tx.salesInvoiceItem.findUnique({
+      where: { id: item.invoiceItemId },
+    });
+    if (!invoiceItem) continue;
+
+    const existing = await tx.stockReservation.aggregate({
+      where: {
+        invoiceId,
+        partId: invoiceItem.partId,
+        status: "reserved",
+      },
+      _sum: { quantity: true },
+    });
+    const have = Number(existing._sum.quantity || 0);
+    const missing = qtyNeeded - have;
+    if (missing <= 0) continue;
+
+    await tx.stockReservation.create({
+      data: {
+        invoiceId,
+        partId: invoiceItem.partId,
+        quantity: missing,
+        status: "reserved",
+        storeId: null,
+        rackId: null,
+        shelfId: null,
+        useUnlocatedStock: !!invoiceItem.useUnlocatedStock,
+      } as any,
+    });
   }
 }
 
@@ -4373,12 +4441,9 @@ router.post("/invoices/:id/delivery", async (req: Request, res: Response) => {
     }
 
     await prisma.$transaction(async (tx) => {
-      const reservedInTx = await tx.stockReservation.count({
-        where: { invoiceId: id, status: "reserved" },
-      });
-      if (reservedInTx === 0) {
-        await createInvoiceStockReservationsCore(tx, id);
-      }
+      // Cover only this delivery's lines — never recreate full-invoice
+      // reservations (that left phantom reserved qty on already-delivered parts).
+      await ensureReservationsForDeliveryItems(tx, id, items);
 
       // Create delivery log
       const deliveryLog = await tx.deliveryLog.create({
