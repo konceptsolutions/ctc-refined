@@ -5260,11 +5260,16 @@ class ApiClient {
     return this.request(`/reports/financial/supplier-payable${q ? `?${q}` : ""}`);
   }
 
-  async getCustomerReceivableReport(params: { to_date?: string } = {}) {
+  async getCustomerReceivableReport(
+    params: { from_date?: string; to_date?: string } = {},
+  ) {
     const qs = new URLSearchParams();
+    if (params.from_date) qs.set("from_date", params.from_date);
     if (params.to_date) qs.set("to_date", params.to_date);
     const q = qs.toString();
-    return this.request(`/reports/financial/customer-receivable${q ? `?${q}` : ""}`);
+    return this.request(
+      `/reports/financial/customer-receivable${q ? `?${q}` : ""}`,
+    );
   }
 }
 

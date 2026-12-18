@@ -3277,14 +3277,36 @@ router.get('/financial/supplier-payable', async (req: Request, res: Response) =>
  * GET /reports/financial/customer-receivable
  * Returns every customer + its receivable account balance as of the given date,
  * plus credit limit and contact number.
- * Query params: to_date (optional)
+ * Also attaches unpaid/partial invoices whose term-based due date
+ * (invoice date + term days) falls in [from_date, to_date].
+ * Settled ledgers (balance 0) do not list stale unpaid invoice statuses.
+ * Query params: from_date (optional), to_date (optional)
  */
 router.get('/financial/customer-receivable', async (req: Request, res: Response) => {
   try {
-    const { to_date } = req.query;
+    const { from_date, to_date } = req.query;
+
+    const toYmd = (value: string | Date) => {
+      if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}/.test(value)) {
+        return value.slice(0, 10);
+      }
+      return new Date(value).toISOString().slice(0, 10);
+    };
+    const addDaysYmd = (ymd: string, days: number) => {
+      const [y, m, d] = ymd.split("-").map(Number);
+      const dt = new Date(Date.UTC(y, m - 1, d + days));
+      return dt.toISOString().slice(0, 10);
+    };
 
     const toDate = to_date ? new Date(to_date as string) : new Date();
     toDate.setHours(23, 59, 59, 999);
+    const fromDate = from_date ? new Date(from_date as string) : null;
+    if (fromDate) fromDate.setHours(0, 0, 0, 0);
+
+    const fromYmd = from_date ? String(from_date).slice(0, 10) : null;
+    const toYmdStr = to_date
+      ? String(to_date).slice(0, 10)
+      : toYmd(toDate);
 
     const accounts = await prisma.account.findMany({
       where: {
@@ -3320,6 +3342,91 @@ router.get('/financial/customer-receivable', async (req: Request, res: Response)
       orderBy: { code: 'asc' },
     });
 
+    const customerIds = Array.from(
+      new Set(
+        accounts
+          .map((acc: any) => String(acc.customerId || "").trim())
+          .filter(Boolean),
+      ),
+    );
+
+    const openInvoices =
+      customerIds.length > 0
+        ? await prisma.salesInvoice.findMany({
+            where: {
+              customerId: { in: customerIds },
+              status: { not: "cancelled" },
+              paymentStatus: { not: "paid" },
+              term: { not: null },
+            },
+            select: {
+              id: true,
+              invoiceNo: true,
+              invoiceDate: true,
+              term: true,
+              grandTotal: true,
+              paidAmount: true,
+              paymentStatus: true,
+              customerId: true,
+            },
+            orderBy: { invoiceDate: "asc" },
+          })
+        : [];
+
+    const dueInvoicesByCustomer = new Map<
+      string,
+      Array<{
+        id: string;
+        invoiceNo: string;
+        invoiceDate: string;
+        term: string;
+        dueDate: string;
+        dueAmount: number;
+        paymentStatus: string;
+      }>
+    >();
+
+    for (const inv of openInvoices) {
+      const customerId = String(inv.customerId || "").trim();
+      if (!customerId) continue;
+
+      const rawTerm = String(inv.term || "").trim();
+      const termDays = parseInt(rawTerm, 10);
+      if (!Number.isFinite(termDays) || termDays <= 0) continue;
+
+      const invoiceYmd = toYmd(inv.invoiceDate);
+      const dueYmd = addDaysYmd(invoiceYmd, termDays);
+
+      // Term due date must fall inside the selected From–To date filter
+      if (fromYmd && dueYmd < fromYmd) continue;
+      if (toYmdStr && dueYmd > toYmdStr) continue;
+
+      const dueAmount = Math.max(
+        0,
+        Number(inv.grandTotal || 0) - Number(inv.paidAmount || 0),
+      );
+      if (dueAmount <= 0) continue;
+
+      const list = dueInvoicesByCustomer.get(customerId) || [];
+      list.push({
+        id: inv.id,
+        invoiceNo: inv.invoiceNo,
+        invoiceDate: `${invoiceYmd}T00:00:00.000Z`,
+        term: rawTerm,
+        dueDate: `${dueYmd}T00:00:00.000Z`,
+        dueAmount,
+        paymentStatus: String(inv.paymentStatus || "unpaid"),
+      });
+      dueInvoicesByCustomer.set(customerId, list);
+    }
+
+    for (const [, list] of dueInvoicesByCustomer) {
+      list.sort(
+        (a, b) =>
+          new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime(),
+      );
+    }
+
     const rows = accounts
       .map((acc: any) => {
         const accountType = acc.Subgroup?.MainGroup?.type || 'asset';
@@ -3345,6 +3452,17 @@ router.get('/financial/customer-receivable', async (req: Request, res: Response)
               .join("; ")
           : "";
 
+        const customerId = String(acc.customerId || "").trim();
+        // If ledger is settled, don't surface stale unpaid invoice statuses
+        const dueInvoices =
+          Math.abs(balance) > 0.0001
+            ? dueInvoicesByCustomer.get(customerId) || []
+            : [];
+        const dueInvoicesTotal = dueInvoices.reduce(
+          (sum, inv) => sum + Number(inv.dueAmount || 0),
+          0,
+        );
+
         return {
           accountId: acc.id,
           accountCode: acc.code,
@@ -3357,13 +3475,25 @@ router.get('/financial/customer-receivable', async (req: Request, res: Response)
           contactPerson: contactPersons || null,
           creditLimit,
           balance,
+          dueInvoices,
+          dueInvoicesTotal,
         };
       })
-      .filter((r: any) => r.balance !== 0);
+      .filter((r: any) => r.balance !== 0 || (r.dueInvoices || []).length > 0);
 
     const totalBalance = rows.reduce((s: number, r: any) => s + r.balance, 0);
+    const totalDueInvoices = rows.reduce(
+      (s: number, r: any) => s + Number(r.dueInvoicesTotal || 0),
+      0,
+    );
 
-    res.json({ data: rows, totalBalance, asOf: toDate.toISOString() });
+    res.json({
+      data: rows,
+      totalBalance,
+      totalDueInvoices,
+      asOf: toDate.toISOString(),
+      fromDate: fromDate ? fromDate.toISOString() : null,
+    });
   } catch (error: any) {
     res.status(500).json({ error: error.message || 'Failed to fetch customer receivable report' });
   }

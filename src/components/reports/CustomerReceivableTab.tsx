@@ -1,6 +1,5 @@
 import { PRINT_BUTTON_CLASS } from "@/components/ui/PrintPdfButton";
-import { cn } from "@/lib/utils";
-import { UI_DATE_PLACEHOLDER, formatUiDate } from "@/utils/dateUtils";
+import { formatUiDate } from "@/utils/dateUtils";
 import { useState, useRef } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -27,6 +26,16 @@ import apiClient from "@/lib/api";
 import { exportToCSV } from "@/utils/exportUtils";
 import { PartyLedgerHeader } from "@/components/financial/PartyLedgerHeader";
 
+interface DueInvoice {
+  id: string;
+  invoiceNo: string;
+  invoiceDate: string;
+  term: string;
+  dueDate: string;
+  dueAmount: number;
+  paymentStatus: string;
+}
+
 interface CustomerRow {
   accountId: string;
   accountCode: string;
@@ -39,6 +48,8 @@ interface CustomerRow {
   contactPerson?: string | null;
   creditLimit: number;
   balance: number;
+  dueInvoices?: DueInvoice[];
+  dueInvoicesTotal?: number;
 }
 
 interface LedgerEntry {
@@ -59,32 +70,20 @@ interface LedgerDialog {
   loading: boolean;
 }
 
-/** Backend returns dates as UI_DATE_PLACEHOLDER — parse safely */
-function parseBackendDate(str: string): Date | null {
-  if (!str || str === "-") return null;
-  const parts = str.split("/");
-  if (parts.length === 3) {
-    const [d, m, y] = parts;
-    const dt = new Date(Number(y), Number(m) - 1, Number(d));
-    if (!isNaN(dt.getTime())) return dt;
-  }
-  // fallback for ISO strings
-  const iso = new Date(str);
-  return isNaN(iso.getTime()) ? null : iso;
-}
-
 function displayDate(str: string): string {
   return formatUiDate(str) || str || "—";
 }
 
 const CustomerReceivableTab = () => {
   const today = new Date().toISOString().split("T")[0];
+  const monthStart = `${today.slice(0, 8)}01`;
   const yearStart = `${new Date().getFullYear()}-01-01`;
 
-  const [fromDate, setFromDate] = useState(yearStart);
+  const [fromDate, setFromDate] = useState(monthStart);
   const [toDate, setToDate] = useState(today);
   const [rows, setRows] = useState<CustomerRow[]>([]);
   const [totalBalance, setTotalBalance] = useState(0);
+  const [totalDueInvoices, setTotalDueInvoices] = useState(0);
   const [asOf, setAsOf] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const printRef = useRef<HTMLDivElement>(null);
@@ -98,14 +97,18 @@ const CustomerReceivableTab = () => {
 
   const fetchData = async () => {
     if (!toDate) {
-      toast.error("Please select an As-of date.");
+      toast.error("Please select an As-of / To date.");
       return;
     }
     setLoading(true);
     try {
-      const res: any = await apiClient.getCustomerReceivableReport({ to_date: toDate });
+      const res: any = await apiClient.getCustomerReceivableReport({
+        from_date: fromDate || undefined,
+        to_date: toDate,
+      });
       setRows(res.data || []);
       setTotalBalance(res.totalBalance || 0);
+      setTotalDueInvoices(Number(res.totalDueInvoices || 0));
       setAsOf(res.asOf || null);
     } catch {
       toast.error("Failed to fetch Customer Receivable report.");
@@ -200,6 +203,7 @@ const CustomerReceivableTab = () => {
   th,td{border:1px solid #ccc;padding:6px 10px;text-align:left;}
   th{background:#f0f0f0;font-weight:600;}td.num{text-align:right;}
   tfoot td{font-weight:700;background:#f9f9f9;}
+  .inv-row td{background:#fafafa;font-size:12px;color:#444;}
 </style></head>
 <body>${printRef.current.innerHTML}</body></html>`;
     win.document.write(html);
@@ -211,21 +215,64 @@ const CustomerReceivableTab = () => {
 
   const handleExport = () => {
     if (!rows.length) return;
-    const headers = ["#", "Customer Code", "Customer", "Account Code", "Account Name", "Phone/Mobile", "Credit Limit", "Balance (PKR)"];
-    exportToCSV(
-      rows.map((r, i) => [
-        i + 1,
-        r.customerCode || "",
-        r.customerName,
-        r.accountCode,
-        r.accountName,
-        r.phone || "",
-        r.creditLimit.toFixed(2),
-        r.balance.toFixed(2),
-      ]),
-      headers,
-      `customer-receivable-${toDate}`
-    );
+    const headers = [
+      "#",
+      "Customer Code",
+      "Customer",
+      "Account Code",
+      "Account Name",
+      "Phone/Mobile",
+      "Credit Limit",
+      "Balance (PKR)",
+      "Due Invoice",
+      "Invoice Date",
+      "Term (days)",
+      "Due Date",
+      "Due Amount",
+      "Payment Status",
+    ];
+    const exportRows: (string | number)[][] = [];
+    rows.forEach((r, i) => {
+      const dueInvoices = r.dueInvoices || [];
+      if (dueInvoices.length === 0) {
+        exportRows.push([
+          i + 1,
+          r.customerCode || "",
+          r.customerName,
+          r.accountCode,
+          r.accountName,
+          r.phone || "",
+          r.creditLimit.toFixed(2),
+          r.balance.toFixed(2),
+          "",
+          "",
+          "",
+          "",
+          "",
+          "",
+        ]);
+        return;
+      }
+      dueInvoices.forEach((inv, invIdx) => {
+        exportRows.push([
+          invIdx === 0 ? i + 1 : "",
+          invIdx === 0 ? r.customerCode || "" : "",
+          invIdx === 0 ? r.customerName : "",
+          invIdx === 0 ? r.accountCode : "",
+          invIdx === 0 ? r.accountName : "",
+          invIdx === 0 ? r.phone || "" : "",
+          invIdx === 0 ? r.creditLimit.toFixed(2) : "",
+          invIdx === 0 ? r.balance.toFixed(2) : "",
+          inv.invoiceNo,
+          displayDate(inv.invoiceDate),
+          inv.term,
+          displayDate(inv.dueDate),
+          Number(inv.dueAmount || 0).toFixed(2),
+          inv.paymentStatus,
+        ]);
+      });
+    });
+    exportToCSV(exportRows, headers, `customer-receivable-${toDate}`);
   };
 
   const fmt = (n: number) =>
@@ -279,7 +326,10 @@ const CustomerReceivableTab = () => {
             )}
           </div>
           <p className="text-xs text-muted-foreground mt-2">
-            Balances shown are as of the <strong>To Date</strong>. The date range is used for the ledger drill-down.
+            Customer balances are as of the <strong>To Date</strong>. Due invoices
+            under each customer are unpaid/partial invoices whose term due date
+            (invoice date + term days) falls between <strong>From</strong> and{" "}
+            <strong>To</strong>. Accounts with zero balance do not list invoices.
           </p>
         </CardContent>
       </Card>
@@ -291,7 +341,10 @@ const CustomerReceivableTab = () => {
             {/* Hidden print content */}
             <div ref={printRef} className="hidden">
               <h2>Customer Receivable Report</h2>
-              <p>As of: {asOf ? formatUiDate(asOf) || toDate : toDate}</p>
+              <p>
+                As of: {asOf ? formatUiDate(asOf) || toDate : toDate}
+                {fromDate ? ` · Due invoices from ${fromDate} to ${toDate}` : ""}
+              </p>
               <table>
                 <thead>
                   <tr>
@@ -302,25 +355,65 @@ const CustomerReceivableTab = () => {
                     <th>Phone/Mobile</th>
                     <th style={{ textAlign: "right" }}>Credit Limit</th>
                     <th style={{ textAlign: "right" }}>Balance (PKR)</th>
+                    <th>Due Invoice</th>
+                    <th>Due Date</th>
+                    <th style={{ textAlign: "right" }}>Due Amount</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map((r, i) => (
-                    <tr key={r.accountId}>
-                      <td>{i + 1}</td>
-                      <td>{r.customerCode}</td>
-                      <td>{r.customerName}</td>
-                      <td>{r.accountCode} – {r.accountName}</td>
-                      <td>{r.phone || "—"}</td>
-                      <td className="num">{fmt(r.creditLimit)}</td>
-                      <td className="num">{fmt(r.balance)}</td>
-                    </tr>
-                  ))}
+                  {rows.map((r, i) => {
+                    const dueInvoices = r.dueInvoices || [];
+                    if (dueInvoices.length === 0) {
+                      return (
+                        <tr key={r.accountId}>
+                          <td>{i + 1}</td>
+                          <td>{r.customerCode}</td>
+                          <td>{r.customerName}</td>
+                          <td>
+                            {r.accountCode} – {r.accountName}
+                          </td>
+                          <td>{r.phone || "—"}</td>
+                          <td className="num">{fmt(r.creditLimit)}</td>
+                          <td className="num">{fmt(r.balance)}</td>
+                          <td colSpan={3}>—</td>
+                        </tr>
+                      );
+                    }
+                    return dueInvoices.map((inv, invIdx) => (
+                      <tr
+                        key={`${r.accountId}-${inv.id}`}
+                        className={invIdx > 0 ? "inv-row" : undefined}
+                      >
+                        <td>{invIdx === 0 ? i + 1 : ""}</td>
+                        <td>{invIdx === 0 ? r.customerCode : ""}</td>
+                        <td>{invIdx === 0 ? r.customerName : ""}</td>
+                        <td>
+                          {invIdx === 0
+                            ? `${r.accountCode} – ${r.accountName}`
+                            : ""}
+                        </td>
+                        <td>{invIdx === 0 ? r.phone || "—" : ""}</td>
+                        <td className="num">
+                          {invIdx === 0 ? fmt(r.creditLimit) : ""}
+                        </td>
+                        <td className="num">
+                          {invIdx === 0 ? fmt(r.balance) : ""}
+                        </td>
+                        <td>
+                          {inv.invoiceNo} ({inv.term}d / {inv.paymentStatus})
+                        </td>
+                        <td>{displayDate(inv.dueDate)}</td>
+                        <td className="num">{fmt(inv.dueAmount)}</td>
+                      </tr>
+                    ));
+                  })}
                 </tbody>
                 <tfoot>
                   <tr>
                     <td colSpan={6}>Total</td>
                     <td className="num">{fmt(totalBalance)}</td>
+                    <td colSpan={2}>Due invoices total</td>
+                    <td className="num">{fmt(totalDueInvoices)}</td>
                   </tr>
                 </tfoot>
               </table>
@@ -346,47 +439,106 @@ const CustomerReceivableTab = () => {
                       </span>
                     </TableHead>
                     <TableHead className="text-right">Balance (PKR)</TableHead>
+                    <TableHead>Due Invoices (by terms)</TableHead>
                     <TableHead />
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {rows.map((r, i) => (
-                    <TableRow key={r.accountId}>
-                      <ListNumberCell index={i} />
-                      <TableCell>{r.customerCode}</TableCell>
-                      <TableCell className="font-medium">{r.customerName}</TableCell>
-                      <TableCell className="text-muted-foreground text-sm">
-                        {r.accountCode} – {r.accountName}
-                      </TableCell>
-                      <TableCell>{r.phone || <span className="text-muted-foreground">—</span>}</TableCell>
-                      <TableCell className="text-right font-mono">{fmt(r.creditLimit)}</TableCell>
-                      <TableCell className="text-right font-mono">{fmt(r.balance)}</TableCell>
-                      <TableCell>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="gap-1.5 text-xs"
-                          onClick={() => openLedger(r)}
-                        >
-                          <BookOpen className="w-3.5 h-3.5" />
-                          Ledger
-                        </Button>
-                      </TableCell>
-                    </TableRow>
-                  ))}
+                  {rows.map((r, i) => {
+                    const dueInvoices = r.dueInvoices || [];
+                    const dueTotal = Number(r.dueInvoicesTotal || 0);
+                    return (
+                      <TableRow key={r.accountId} className="align-top">
+                        <ListNumberCell index={i} />
+                        <TableCell>{r.customerCode}</TableCell>
+                        <TableCell className="font-medium">{r.customerName}</TableCell>
+                        <TableCell className="text-muted-foreground text-sm">
+                          {r.accountCode} – {r.accountName}
+                        </TableCell>
+                        <TableCell>
+                          {r.phone || (
+                            <span className="text-muted-foreground">—</span>
+                          )}
+                        </TableCell>
+                        <TableCell className="text-right font-mono">
+                          {fmt(r.creditLimit)}
+                        </TableCell>
+                        <TableCell className="text-right font-mono">
+                          {fmt(r.balance)}
+                        </TableCell>
+                        <TableCell className="min-w-[320px]">
+                          {dueInvoices.length === 0 ? (
+                            <span className="text-xs text-muted-foreground">
+                              No invoices due in selected date range
+                            </span>
+                          ) : (
+                            <div className="space-y-1.5">
+                              {dueInvoices.map((inv) => (
+                                <div
+                                  key={inv.id}
+                                  className="flex items-start justify-between gap-3 rounded-md border border-border/70 bg-muted/20 px-2.5 py-1.5 text-xs"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="font-medium truncate">
+                                      {inv.invoiceNo}
+                                    </div>
+                                    <div className="text-muted-foreground">
+                                      Inv {displayDate(inv.invoiceDate)} · Term{" "}
+                                      {inv.term}d · Due {displayDate(inv.dueDate)} ·{" "}
+                                      <span className="capitalize">
+                                        {inv.paymentStatus}
+                                      </span>
+                                    </div>
+                                  </div>
+                                  <div className="shrink-0 font-mono font-semibold">
+                                    {fmt(inv.dueAmount)}
+                                  </div>
+                                </div>
+                              ))}
+                              <div className="flex justify-between text-[11px] text-muted-foreground px-0.5">
+                                <span>
+                                  {dueInvoices.length} due invoice
+                                  {dueInvoices.length === 1 ? "" : "s"}
+                                </span>
+                                <span className="font-mono">
+                                  Total {fmt(dueTotal)}
+                                </span>
+                              </div>
+                            </div>
+                          )}
+                        </TableCell>
+                        <TableCell>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="gap-1.5 text-xs"
+                            onClick={() => openLedger(r)}
+                          >
+                            <BookOpen className="w-3.5 h-3.5" />
+                            Ledger
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
                 </TableBody>
               </Table>
             </div>
 
             {/* Summary */}
             <div className="mt-4 flex justify-end">
-              <div className="border rounded-lg px-6 py-3 bg-muted/40 text-sm space-y-1 min-w-48">
+              <div className="border rounded-lg px-6 py-3 bg-muted/40 text-sm space-y-1 min-w-56">
                 <div className="flex justify-between gap-8">
                   <span className="text-muted-foreground">Total Receivable</span>
                   <span className="font-semibold font-mono">{fmt(totalBalance)}</span>
                 </div>
+                <div className="flex justify-between gap-8">
+                  <span className="text-muted-foreground">Due invoices (range)</span>
+                  <span className="font-semibold font-mono">{fmt(totalDueInvoices)}</span>
+                </div>
                 <div className="text-xs text-muted-foreground text-right">
                   As of {asOf ? formatUiDate(asOf) || toDate : toDate}
+                  {fromDate ? ` · due ${fromDate} → ${toDate}` : ""}
                 </div>
               </div>
             </div>
