@@ -68,7 +68,7 @@ import { useToast } from "@/hooks/use-toast";
 import { Voucher } from "./VoucherManagement";
 import { ActionButtonTooltip } from "@/components/ui/action-button-tooltip";
 import { apiClient } from "@/lib/api";
-import { getAccountCashBankMode } from "@/utils/cashBankMode";
+import { getAccountCashBankMode, isCashBankAccount } from "@/utils/cashBankMode";
 import { usePageActions } from "@/permissions/pageActions";
 
 interface ViewVouchersTabProps {
@@ -264,6 +264,7 @@ export const ViewVouchersTab = ({
 
   // View dialog (read-only)
   const [viewingVoucher, setViewingVoucher] = useState<Voucher | null>(null);
+  const [viewingVoucherBalances, setViewingVoucherBalances] = useState<Record<string, number>>({});
 
   // New state for clearance dialog
   const [isClearDialogOpen, setIsClearDialogOpen] = useState(false);
@@ -300,13 +301,56 @@ export const ViewVouchersTab = ({
     return account ? account.label : accountValue;
   };
 
+  const isPaymentOrReceipt = (voucher: Voucher) =>
+    voucher.type === "payment" || voucher.type === "receipt";
+
+  const loadAccountBalances = async (): Promise<Record<string, number>> => {
+    try {
+      const res = (await apiClient.getAccountBalances()) as any;
+      return res?.data && typeof res.data === "object" ? res.data : {};
+    } catch (error) {
+      console.error("Failed to fetch account balances:", error);
+      return {};
+    }
+  };
+
+  /** Party (non cash/bank) ledger balance for a PV/RV line, e.g. "12,500.00 Dr". */
+  const getPartyBalanceLabel = (
+    voucher: Voucher,
+    entry: any,
+    balances: Record<string, number>,
+  ): string | null => {
+    if (!isPaymentOrReceipt(voucher)) return null;
+    const accountId = String(entry?.Account?.id || entry?.accountId || entry?.account || "");
+    if (!accountId || accountId === voucher.cashBankAccount) return null;
+    const account = entry?.Account || rawAccounts.find((acc: any) => acc.id === accountId);
+    if (account && isCashBankAccount(account)) return null;
+    const balance = balances[accountId];
+    if (balance === undefined || balance === null) return null;
+
+    const subgroup = account?.Subgroup ?? account?.subgroup;
+    const mainType = String(
+      (subgroup?.MainGroup ?? subgroup?.mainGroup)?.type ?? "asset",
+    ).toLowerCase();
+    const debitNormal = mainType === "asset" || mainType === "expense" || mainType === "cost";
+    const side = balance === 0 ? "" : (balance > 0) === debitNormal ? " Dr" : " Cr";
+    const amount = Math.abs(balance).toLocaleString("en-PK", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+    return `${amount}${side}`;
+  };
+
   // Function to fetch complete voucher details with entries
   const fetchVoucherDetails = async (voucherId: string) => {
     try {
       const response = await apiClient.getVoucher(voucherId);
-      console.log("Fetched voucher details:", response.data);
       if (response.data) {
-        setViewingVoucher(response.data as Voucher);
+        const voucher = response.data as Voucher;
+        setViewingVoucherBalances(
+          isPaymentOrReceipt(voucher) ? await loadAccountBalances() : {},
+        );
+        setViewingVoucher(voucher);
       }
     } catch (error) {
       console.error("Failed to fetch voucher details:", error);
@@ -319,7 +363,30 @@ export const ViewVouchersTab = ({
   };
 
   // Print function - opens print dialog directly
-  const handlePrint = (voucher: Voucher) => {
+  const handlePrint = async (voucherArg: Voucher) => {
+    // Open synchronously so the popup isn't blocked while data loads.
+    const printWindow = window.open('', '_blank');
+    if (!printWindow) return;
+    printWindow.document.write('<p style="font-family: Arial, sans-serif; padding: 32px;">Loading voucher...</p>');
+
+    let voucher = voucherArg;
+    let balances: Record<string, number> = {};
+    if (isPaymentOrReceipt(voucherArg)) {
+      const hasDetails = (voucherArg.entries || []).some((e: any) => e?.Account);
+      const [detailRes, loadedBalances] = await Promise.all([
+        hasDetails ? Promise.resolve(null) : apiClient.getVoucher(voucherArg.id).catch(() => null),
+        loadAccountBalances(),
+      ]);
+      const detail = (detailRes as any)?.data as Voucher | undefined;
+      if (detail) voucher = detail;
+      balances = loadedBalances;
+    }
+    const printEntries = voucher.entries || voucher.VoucherEntry || [];
+    const showBalance = isPaymentOrReceipt(voucher);
+    const balanceLabels = printEntries.map((entry) =>
+      showBalance ? getPartyBalanceLabel(voucher, entry, balances) : null,
+    );
+
     const getVoucherTypeName = (type: Voucher["type"]) => {
       const names = {
         receipt: "Receipt Voucher",
@@ -366,9 +433,6 @@ export const ViewVouchersTab = ({
     };
 
     const formatDate = (dateString: string) => formatUiDate(dateString) || dateString;
-
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) return;
 
     const printContent = `
 <!DOCTYPE html>
@@ -540,16 +604,18 @@ export const ViewVouchersTab = ({
         <th>Description</th>
         <th class="col-dr">Debit (Rs)</th>
         <th class="col-cr">Credit (Rs)</th>
+        ${showBalance ? '<th class="text-right">Account Balance (Rs)</th>' : ''}
       </tr>
     </thead>
     <tbody>
-      ${voucher.entries.map((entry, index) => `
+      ${printEntries.map((entry, index) => `
       <tr>
         <td>${index + 1}</td>
         <td>${getAccountLabel(entry.account, entry.Account) || entry.account}</td>
         <td>${entry.description || "-"}</td>
         <td class="col-dr">${entry.debit > 0 ? entry.debit.toLocaleString("en-PK", { minimumFractionDigits: 2 }) : "-"}</td>
         <td class="col-cr">${entry.credit > 0 ? entry.credit.toLocaleString("en-PK", { minimumFractionDigits: 2 }) : "-"}</td>
+        ${showBalance ? `<td class="text-right"><strong>${balanceLabels[index] || "-"}</strong></td>` : ''}
       </tr>
       `).join('')}
     </tbody>
@@ -558,6 +624,7 @@ export const ViewVouchersTab = ({
         <td colspan="3" class="text-right"><strong>Total:</strong></td>
         <td class="col-dr"><strong>${voucher.totalDebit.toLocaleString("en-PK", { minimumFractionDigits: 2 })}</strong></td>
         <td class="col-cr"><strong>${voucher.totalCredit.toLocaleString("en-PK", { minimumFractionDigits: 2 })}</strong></td>
+        ${showBalance ? '<td></td>' : ''}
       </tr>
     </tfoot>
   </table>
@@ -595,6 +662,7 @@ export const ViewVouchersTab = ({
 </html>
     `;
 
+    printWindow.document.open();
     printWindow.document.write(printContent);
     printWindow.document.close();
 
@@ -2206,6 +2274,9 @@ export const ViewVouchersTab = ({
                       <TableHead>Description</TableHead>
                       <TableHead className={`text-right ${drHeaderClass}`}>Debit (Rs)</TableHead>
                       <TableHead className={`text-right ${crHeaderClass}`}>Credit (Rs)</TableHead>
+                      {isPaymentOrReceipt(viewingVoucher) && (
+                        <TableHead className="text-right">Account Balance (Rs)</TableHead>
+                      )}
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -2220,6 +2291,11 @@ export const ViewVouchersTab = ({
                         <TableCell className={`text-right ${crValueClass(entry.credit)}`}>
                           {entry.credit > 0 ? formatAmount(entry.credit) : "-"}
                         </TableCell>
+                        {isPaymentOrReceipt(viewingVoucher) && (
+                          <TableCell className="text-right font-semibold">
+                            {getPartyBalanceLabel(viewingVoucher, entry, viewingVoucherBalances) || "-"}
+                          </TableCell>
+                        )}
                       </TableRow>
                     ))}
                   </TableBody>
@@ -2228,6 +2304,7 @@ export const ViewVouchersTab = ({
                       <TableCell colSpan={3} className="text-right">Total</TableCell>
                       <TableCell className={`text-right ${drValueClass(1, true)}`}>{formatAmount(viewingVoucher.totalDebit)}</TableCell>
                       <TableCell className={`text-right ${crValueClass(1, true)}`}>{formatAmount(viewingVoucher.totalCredit)}</TableCell>
+                      {isPaymentOrReceipt(viewingVoucher) && <TableCell />}
                     </TableRow>
                   </TableFooter>
                 </Table>

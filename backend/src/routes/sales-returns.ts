@@ -146,6 +146,118 @@ router.get('/', async (req: Request, res: Response) => {
   }
 });
 
+// ==================== SALES RETURN CUSTOMER BALANCE (for PDF) ====================
+router.get('/:id/balance', async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+
+    const salesReturn = await prisma.salesReturn.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        customerId: true,
+        SalesInvoice: { select: { customerId: true, customerType: true } },
+      },
+    });
+
+    if (!salesReturn) {
+      return res.status(404).json({ error: 'Sales return not found' });
+    }
+
+    // Customer ledger balance for the return PDF (same idea as invoice Bal. B/F):
+    // - Approved (JV posted on customer account): previousBalance excludes this return.
+    // - Pending / not on ledger: previousBalance = live customer balance.
+    let previousBalance: number | undefined;
+    let customerBalance: number | undefined;
+    let returnInLedger = false;
+    try {
+      const returnEntry = await prisma.voucherEntry.findFirst({
+        where: {
+          accountId: { not: null },
+          Voucher: { status: 'posted', salesReturnId: id },
+          Account: { Subgroup: { code: '105' } },
+        },
+        include: {
+          Voucher: { select: { id: true, date: true, createdAt: true } },
+          Account: { include: { Subgroup: { include: { MainGroup: true } } } },
+        },
+      });
+
+      const inv: any = (salesReturn as any).SalesInvoice;
+      const isWalking = inv?.customerType === 'walking';
+      const customerId: string | null =
+        (!isWalking && inv?.customerId) || (salesReturn as any).customerId || null;
+
+      const receivableAccount: any =
+        returnEntry?.Account ||
+        (customerId
+          ? await prisma.account.findFirst({
+              where: {
+                status: 'Active',
+                customerId,
+                Subgroup: { code: '105' },
+              },
+              include: { Subgroup: { include: { MainGroup: true } } },
+            })
+          : null);
+
+      if (receivableAccount?.id) {
+        const accountType = String(
+          receivableAccount.Subgroup?.MainGroup?.type || 'asset',
+        ).toLowerCase();
+        const calcChange = (debit: number, credit: number) =>
+          ['asset', 'expense', 'cost'].includes(accountType)
+            ? debit - credit
+            : credit - debit;
+
+        const ledgerEntries = await prisma.voucherEntry.findMany({
+          where: {
+            accountId: receivableAccount.id,
+            Voucher: {
+              status: 'posted',
+              OR: [{ isCleared: null }, { isCleared: 1 }],
+            },
+          },
+          include: {
+            Voucher: {
+              select: { id: true, date: true, createdAt: true, salesReturnId: true },
+            },
+          },
+        });
+        const sumChange = (entries: typeof ledgerEntries) =>
+          entries.reduce(
+            (sum, e) => sum + calcChange(Number(e.debit || 0), Number(e.credit || 0)),
+            0,
+          );
+
+        const opening = Number(receivableAccount.openingBalance || 0);
+        customerBalance = opening + sumChange(ledgerEntries);
+
+        if (returnEntry?.Voucher) {
+          returnInLedger = true;
+          const thisDate = new Date(returnEntry.Voucher.date).getTime();
+          const thisCreated = new Date(returnEntry.Voucher.createdAt).getTime();
+          const isPrior = (e: (typeof ledgerEntries)[number]) => {
+            if (e.Voucher.salesReturnId === id) return false;
+            const d = new Date(e.Voucher.date).getTime();
+            if (d !== thisDate) return d < thisDate;
+            return new Date(e.Voucher.createdAt).getTime() < thisCreated;
+          };
+          previousBalance = opening + sumChange(ledgerEntries.filter(isPrior));
+        } else {
+          previousBalance = customerBalance;
+        }
+      }
+    } catch (balanceError) {
+      console.error('Sales return balance lookup failed:', balanceError);
+    }
+
+    res.json({ previousBalance, customerBalance, returnInLedger });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
 // ==================== GET SINGLE SALES RETURN ====================
 router.get('/:id', async (req: Request, res: Response) => {
   try {

@@ -29,6 +29,7 @@ import {
 import {
   Dialog,
   DialogContent,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -70,7 +71,10 @@ import { usePageActions } from "@/permissions/pageActions";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { buildPartSearchableSelectFields } from "@/lib/part-family-search";
 import { Badge } from "@/components/ui/badge";
-import { printSaleReturnPdf } from "@/utils/printSaleReturnPdf";
+import {
+  printSaleReturnPdf,
+  SALE_RETURN_PRINT_COLUMNS,
+} from "@/utils/printSaleReturnPdf";
 
 interface ReturnItem {
   id: string;
@@ -370,6 +374,14 @@ export const SalesReturns = () => {
     useState<OriginalInvoiceDetails | null>(null);
   const [loadingOriginalInvoice, setLoadingOriginalInvoice] = useState(false);
   const [selectedReturn, setSelectedReturn] = useState<SalesReturn | null>(null);
+  const [showReturnPrintDialog, setShowReturnPrintDialog] = useState(false);
+  const [printReturnWithBalance, setPrintReturnWithBalance] = useState(true);
+  const [printReturnOrientation, setPrintReturnOrientation] = useState<
+    "portrait" | "landscape"
+  >("portrait");
+  const [selectedReturnPrintColumns, setSelectedReturnPrintColumns] = useState<
+    string[]
+  >(SALE_RETURN_PRINT_COLUMNS.map((c) => c.id));
   const [returnToDelete, setReturnToDelete] = useState<SalesReturn | null>(null);
   const [returnToApprove, setReturnToApprove] = useState<SalesReturn | null>(null);
   const [returnToReject, setReturnToReject] = useState<SalesReturn | null>(null);
@@ -1233,10 +1245,38 @@ export const SalesReturns = () => {
     }
   };
 
-  const handlePrint = () => {
+  const handlePrint = async () => {
     if (!selectedReturn) return;
 
+    // Bal. B/F = customer balance before this return;
+    // Total Receivable = Bal. B/F − this return, so reprints stay consistent.
+    // Walk-in / cash-refund returns have no customer ledger → 0 / 0 (like the invoice PDF).
+    let balBf: number | undefined;
+    let totalReceivable: number | undefined;
+    if (printReturnWithBalance) {
+      balBf = 0;
+      totalReceivable = 0;
+      try {
+        const detail = (await apiClient.getSalesReturnBalance(selectedReturn.id)) as any;
+        const data = detail?.data ?? detail;
+        const previous = Number(data?.previousBalance ?? NaN);
+        if (Number.isFinite(previous)) {
+          balBf = previous;
+          totalReceivable =
+            previous - Number(selectedReturn.amountAfterDiscount || 0);
+        }
+      } catch (error) {
+        console.error("Failed to load customer balance for return print:", error);
+        balBf = undefined;
+        totalReceivable = undefined;
+      }
+    }
+
     const opened = printSaleReturnPdf({
+      balBf,
+      totalReceivable,
+      columns: selectedReturnPrintColumns,
+      orientation: printReturnOrientation,
       invoiceNo: selectedReturn.invoiceNo,
       returnDate: selectedReturn.returnDate,
       customerName: selectedReturn.customerName,
@@ -1760,7 +1800,7 @@ export const SalesReturns = () => {
                 </>
               )}
               <Button variant="outline"
-                onClick={handlePrint}
+                onClick={() => setShowReturnPrintDialog(true)}
                 className={cn("gap-2", PRINT_BUTTON_CLASS)}
               >
                 <Printer className="w-4 h-4" />
@@ -1768,6 +1808,101 @@ export const SalesReturns = () => {
               </Button>
             </div>
           </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={showReturnPrintDialog} onOpenChange={setShowReturnPrintDialog}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Print Sale Return</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label className="text-sm font-medium">Balance on print</Label>
+              <div className="flex flex-col gap-2">
+                <label className="flex items-center gap-2 cursor-pointer text-sm">
+                  <input
+                    type="radio"
+                    name="return-print-balance"
+                    checked={printReturnWithBalance}
+                    onChange={() => setPrintReturnWithBalance(true)}
+                    className="h-4 w-4"
+                  />
+                  With balance (Bal. B/F and Total Receivable)
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer text-sm">
+                  <input
+                    type="radio"
+                    name="return-print-balance"
+                    checked={!printReturnWithBalance}
+                    onChange={() => setPrintReturnWithBalance(false)}
+                    className="h-4 w-4"
+                  />
+                  Without balance (return amount only)
+                </label>
+              </div>
+            </div>
+            <div className="space-y-2">
+              <Label className="text-sm font-medium">Page orientation</Label>
+              <div className="flex flex-col gap-2">
+                <label className="flex items-center gap-2 cursor-pointer text-sm">
+                  <input
+                    type="radio"
+                    name="return-print-orientation"
+                    checked={printReturnOrientation === "portrait"}
+                    onChange={() => setPrintReturnOrientation("portrait")}
+                    className="h-4 w-4"
+                  />
+                  Portrait
+                </label>
+                <label className="flex items-center gap-2 cursor-pointer text-sm">
+                  <input
+                    type="radio"
+                    name="return-print-orientation"
+                    checked={printReturnOrientation === "landscape"}
+                    onChange={() => setPrintReturnOrientation("landscape")}
+                    className="h-4 w-4"
+                  />
+                  Landscape
+                </label>
+              </div>
+            </div>
+            <div className="space-y-2">
+              <Label className="text-sm font-medium">Columns</Label>
+              <div className="space-y-3">
+                {SALE_RETURN_PRINT_COLUMNS.map((col) => (
+                  <div key={col.id} className="flex items-center gap-2">
+                    <Checkbox
+                      checked={selectedReturnPrintColumns.includes(col.id)}
+                      onCheckedChange={(checked) => {
+                        setSelectedReturnPrintColumns((prev) => {
+                          if (checked) return Array.from(new Set([...prev, col.id]));
+                          const next = prev.filter((id) => id !== col.id);
+                          return next.length > 0 ? next : [col.id];
+                        });
+                      }}
+                    />
+                    <Label>{col.label}</Label>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowReturnPrintDialog(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="outline"
+              className={PRINT_BUTTON_CLASS}
+              onClick={() => {
+                setShowReturnPrintDialog(false);
+                void handlePrint();
+              }}
+            >
+              Print
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 

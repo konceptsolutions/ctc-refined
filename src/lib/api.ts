@@ -5093,6 +5093,14 @@ class ApiClient {
     return this.request<Record<string, unknown>>(`/sales-returns/${id}`);
   }
 
+  async getSalesReturnBalance(id: string) {
+    return this.request<{
+      previousBalance?: number;
+      customerBalance?: number;
+      returnInLedger?: boolean;
+    }>(`/sales-returns/${id}/balance`);
+  }
+
   async deleteSalesReturn(id: string) {
     return this.request<{ message?: string }>(`/sales-returns/${id}`, {
       method: "DELETE",

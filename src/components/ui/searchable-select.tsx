@@ -87,6 +87,8 @@ export const SearchableSelect = React.memo(function SearchableSelect({
   /** Keyboard highlight row index within filteredOptions */
   const [highlightIndex, setHighlightIndex] = React.useState(0);
   const highlightIndexRef = React.useRef(0);
+  /** True once the user moves the highlight (arrows / hover) for the current search. */
+  const userNavigatedRef = React.useRef(false);
   const containerRef = React.useRef<HTMLDivElement>(null);
   const inputRef = React.useRef<HTMLInputElement>(null);
   const dropdownRef = React.useRef<HTMLDivElement>(null);
@@ -176,6 +178,7 @@ export const SearchableSelect = React.memo(function SearchableSelect({
 
   React.useEffect(() => {
     setHighlightIndex(0);
+    userNavigatedRef.current = false;
   }, [searchQuery, isOpen]);
 
   React.useEffect(() => {
@@ -541,6 +544,7 @@ export const SearchableSelect = React.memo(function SearchableSelect({
         return;
       }
       if (len === 0) return;
+      userNavigatedRef.current = true;
       setHighlightIndex((i) => Math.min(i + 1, len - 1));
       return;
     }
@@ -561,6 +565,7 @@ export const SearchableSelect = React.memo(function SearchableSelect({
         return;
       }
       if (len === 0) return;
+      userNavigatedRef.current = true;
       setHighlightIndex((i) => Math.max(i - 1, 0));
       return;
     }
@@ -570,6 +575,15 @@ export const SearchableSelect = React.memo(function SearchableSelect({
       e.stopPropagation();
       const q = searchQuery.trim();
       const qLower = q.toLowerCase();
+      // A row the user picked with arrows / hover wins over exact-match / create.
+      if (isOpen && len > 0 && userNavigatedRef.current) {
+        const hi = Math.min(
+          Math.max(highlightIndexRef.current, 0),
+          len - 1,
+        );
+        handleSelect(filteredOptions[hi].value);
+        return;
+      }
       // Prefer exact identity match (label / part nos / value).
       const exactOption = q
         ? options.find(
