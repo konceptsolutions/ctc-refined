@@ -51,6 +51,7 @@ export interface Voucher {
   totalDebit: number;
   totalCredit: number;
   status: "draft" | "posted" | "cancelled";
+  createdBy?: string | null;
   createdAt: string;
 }
 
@@ -67,6 +68,23 @@ export interface VoucherEntry {
     id: string;
     code: string;
     name: string;
+    description?: string | null;
+    customerId?: string | null;
+    supplierId?: string | null;
+    Customer?: {
+      name?: string | null;
+      address?: string | null;
+      area?: string | null;
+      contactNo?: string | null;
+      cellNumber?: string | null;
+    } | null;
+    Supplier?: {
+      name?: string | null;
+      companyName?: string | null;
+      address?: string | null;
+      city?: string | null;
+      phone?: string | null;
+    } | null;
   };
 }
 

@@ -3,6 +3,7 @@ import { Request, Response } from 'express';
 import * as crypto from 'crypto';
 import prisma from '../config/database.js';
 import { calculateStockQuantity, calculateAverageCostDPOReturn } from '../utils/inventoryFormulas.js';
+import { lookupDocumentCreator } from '../utils/documentCreator.js';
 
 const router = express.Router();
 
@@ -116,9 +117,15 @@ router.get('/:id', async (req: Request, res: Response) => {
             },
           },
         },
+        Supplier: true,
         DirectPurchaseOrderReturnItem: {
           include: {
-            Part: true,
+            Part: {
+              include: {
+                Brand: true,
+                MasterPart: { select: { masterPartNo: true } },
+              },
+            },
           },
         },
       },
@@ -128,7 +135,12 @@ router.get('/:id', async (req: Request, res: Response) => {
       return res.status(404).json({ error: 'DPO Return not found' });
     }
 
-    res.json(dpoReturn);
+    const createdBy = await lookupDocumentCreator(dpoReturn.id);
+    res.json({
+      ...dpoReturn,
+      createdBy,
+      created_by: createdBy,
+    });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
   }

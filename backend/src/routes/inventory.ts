@@ -12,6 +12,7 @@ import {
   calculateAverageCostDPO,
 } from "../utils/inventoryFormulas.js";
 import { roundPurchasePrice } from "../utils/purchasePriceRound.js";
+import { lookupDocumentCreator } from "../utils/documentCreator.js";
 import { getCanonicalPartId } from "../services/partCanonical.js";
 import {
   netStockFromMovements,
@@ -9957,6 +9958,7 @@ router.get(
         { id: order.id, dpoNumber: order.dpoNumber },
       ]);
       const receiverInfo = receiverMap.get(order.id);
+      const createdBy = await lookupDocumentCreator(order.id);
       console.log(
         `[DPO ${order.dpoNumber}] receiver from activity:`,
         receiverInfo?.received_by || null,
@@ -10049,6 +10051,8 @@ router.get(
           amount: expense.amount,
         })),
         created_at: order.createdAt,
+        created_by: createdBy,
+        createdBy,
       });
     } catch (error: any) {
       res.status(500).json({ error: error.message });

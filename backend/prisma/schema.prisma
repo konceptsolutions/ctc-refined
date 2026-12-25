@@ -947,6 +947,8 @@ model SalesInvoice {
   taxPercentage    Float?
   grandTotal       Float              @default(0)
   paidAmount       Float              @default(0)
+  /// Amount paid on the invoice itself (cash/bank at sale, mark-paid, invoice payment). RV allocations are added on top.
+  salePaidAmount   Float              @default(0)
   status           String             @default("pending")
   paymentStatus    String             @default("unpaid")
   accountId        String?

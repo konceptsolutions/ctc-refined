@@ -70,6 +70,7 @@ import { ActionButtonTooltip } from "@/components/ui/action-button-tooltip";
 import { apiClient } from "@/lib/api";
 import { getAccountCashBankMode, isCashBankAccount } from "@/utils/cashBankMode";
 import { usePageActions } from "@/permissions/pageActions";
+import { printVoucherLetterheadPdf } from "@/utils/printVoucherLetterheadPdf";
 
 interface ViewVouchersTabProps {
   vouchers: Voucher[];
@@ -675,6 +676,174 @@ export const ViewVouchersTab = ({
       entityId: voucher.id,
       entityLabel: voucher.voucherNumber || voucher.id,
       details: { type: voucher.type },
+    });
+  };
+
+  const splitAddressLines = (value?: string | null) =>
+    String(value || "")
+      .split(/[,\n]/)
+      .map((part) => part.trim())
+      .filter(Boolean);
+
+  const handlePrintLetterhead = async (voucherArg: Voucher) => {
+    if (!isPaymentOrReceipt(voucherArg)) {
+      await handlePrint(voucherArg);
+      return;
+    }
+
+    let voucher = voucherArg;
+    try {
+      const detailRes = await apiClient.getVoucher(voucherArg.id).catch(() => null);
+      const detail = (detailRes as any)?.data as Voucher | undefined;
+      if (detail) voucher = detail;
+    } catch {
+      /* use list row */
+    }
+
+    const entries = voucher.entries || voucher.VoucherEntry || [];
+    const cashBankId = String(voucher.cashBankAccount || "");
+    const cashBankAccount =
+      rawAccounts.find((acc: any) => acc.id === cashBankId) ||
+      entries.find((entry: any) => {
+        const id = String(entry?.Account?.id || entry?.accountId || entry?.account || "");
+        return id && id === cashBankId;
+      })?.Account ||
+      null;
+
+    const candidatePartyEntries = entries.filter((entry: any) => {
+      const accountId = String(
+        entry?.Account?.id || entry?.accountId || entry?.account || "",
+      );
+      if (cashBankId && accountId === cashBankId) return false;
+      const account =
+        entry?.Account || rawAccounts.find((acc: any) => acc.id === accountId);
+      if (account && isCashBankAccount(account)) return false;
+      if (voucher.type === "payment") return Number(entry.debit || 0) > 0;
+      return Number(entry.credit || 0) > 0;
+    });
+
+    const linkedPartyEntries = candidatePartyEntries.filter((entry: any) => {
+      const accountId = String(
+        entry?.Account?.id || entry?.accountId || entry?.account || "",
+      );
+      const account =
+        entry?.Account || rawAccounts.find((acc: any) => acc.id === accountId);
+      return Boolean(account?.customerId || account?.supplierId);
+    });
+    const partyEntries =
+      linkedPartyEntries.length > 0 ? linkedPartyEntries : candidatePartyEntries;
+
+    const parties = await Promise.all(
+      partyEntries.map(async (entry: any) => {
+        const accountId = String(
+          entry?.Account?.id || entry?.accountId || entry?.account || "",
+        );
+        const account =
+          entry?.Account ||
+          rawAccounts.find((acc: any) => acc.id === accountId) ||
+          {};
+        const amount =
+          voucher.type === "payment"
+            ? Number(entry.debit || 0)
+            : Number(entry.credit || 0);
+        const narrationParty = String(voucher.narration || "").match(
+          /\(([^)]+)\)\s*$/,
+        )?.[1];
+        const linkedName =
+          account?.Customer?.name ||
+          account?.Supplier?.companyName ||
+          account?.Supplier?.name ||
+          "";
+        const name = String(
+          linkedName ||
+            (partyEntries.length === 1 && narrationParty
+              ? narrationParty
+              : "") ||
+            account?.name ||
+            getAccountLabel(entry.account, entry.Account) ||
+            "—",
+        ).trim();
+
+        let addressLines = [
+          ...splitAddressLines(account?.Customer?.address),
+          ...splitAddressLines(account?.Customer?.area),
+          ...splitAddressLines(account?.Supplier?.address),
+          ...splitAddressLines(account?.Supplier?.city),
+        ];
+
+        if (!addressLines.length && account?.customerId) {
+          try {
+            const custRes: any = await apiClient.getCustomer(account.customerId);
+            const customer = custRes?.data || custRes;
+            addressLines = [
+              ...splitAddressLines(customer?.address),
+              ...splitAddressLines(customer?.area),
+            ];
+          } catch {
+            /* optional */
+          }
+        }
+        if (!addressLines.length && account?.supplierId) {
+          try {
+            const supRes: any = await apiClient.getSupplier(account.supplierId);
+            const supplier = supRes?.data || supRes;
+            addressLines = [
+              ...splitAddressLines(supplier?.address),
+              ...splitAddressLines(supplier?.city),
+            ];
+          } catch {
+            /* optional */
+          }
+        }
+
+        return {
+          name,
+          addressLines,
+          amount,
+          description: entry.description || "",
+        };
+      }),
+    );
+
+    const amount =
+      parties.reduce((sum, party) => sum + Number(party.amount || 0), 0) ||
+      Number(voucher.totalDebit || voucher.totalCredit || 0);
+
+    const bankName = String(
+      cashBankAccount?.name ||
+        getAccountLabel(cashBankId) ||
+        "Cash",
+    );
+    const isBank =
+      Boolean(cashBankAccount && getAccountCashBankMode(cashBankAccount) === "online") ||
+      Boolean(String(voucher.chequeNumber || "").trim());
+
+    printVoucherLetterheadPdf({
+      type: voucher.type === "receipt" ? "receipt" : "payment",
+      voucherNumber: voucher.voucherNumber,
+      date: voucher.date,
+      chequeNumber: voucher.chequeNumber,
+      chequeDate: voucher.chequeDate,
+      narration: voucher.narration,
+      createdBy: voucher.createdBy || null,
+      amount,
+      parties,
+      bank: {
+        name: bankName,
+        description: cashBankAccount?.description || null,
+        isBank,
+      },
+    });
+
+    void apiClient.logActivity({
+      action: "Printed Voucher Letterhead",
+      actionType: "print",
+      module: "Vouchers",
+      description: `Printed letterhead voucher ${voucher.voucherNumber || voucher.id}`,
+      entityType: "voucher",
+      entityId: voucher.id,
+      entityLabel: voucher.voucherNumber || voucher.id,
+      details: { type: voucher.type, format: "letterhead" },
     });
   };
 
@@ -1758,6 +1927,14 @@ export const ViewVouchersTab = ({
                                 <Printer className="h-4 w-4 mr-2" />
                                 Print
                               </DropdownMenuItem>
+                              {isPaymentOrReceipt(voucher) && (
+                                <DropdownMenuItem
+                                  onClick={() => handlePrintLetterhead(voucher)}
+                                >
+                                  <Printer className="h-4 w-4 mr-2" />
+                                  Letterhead PDF
+                                </DropdownMenuItem>
+                              )}
                               {canApprove && voucher.status === "draft" && (
                                 <DropdownMenuItem onClick={() => handleApprove(voucher)}>
                                   <CheckCircle className="h-4 w-4 mr-2" />
@@ -2314,6 +2491,16 @@ export const ViewVouchersTab = ({
                   <Printer className="h-4 w-4 mr-2" />
                   Print
                 </Button>
+                {viewingVoucher && isPaymentOrReceipt(viewingVoucher) && (
+                  <Button
+                    className={PRINT_BUTTON_CLASS}
+                    variant="outline"
+                    onClick={() => handlePrintLetterhead(viewingVoucher)}
+                  >
+                    <Printer className="h-4 w-4 mr-2" />
+                    Letterhead PDF
+                  </Button>
+                )}
                 <Button variant="outline" onClick={() => setViewingVoucher(null)}>
                   Close
                 </Button>

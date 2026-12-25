@@ -7,6 +7,12 @@ import {
   resolveVoucherCashBankMode,
 } from '../utils/cashBankMode.js';
 import { isClearedForBalance } from '../utils/voucherClearance.js';
+import {
+  customerIdsFromAccountIds,
+  syncCustomerInvoicePayments,
+  syncInvoicePaymentsForReceiptVoucher,
+} from '../utils/syncCustomerInvoicePayments.js';
+import { lookupDocumentCreator } from '../utils/documentCreator.js';
 
 const router = express.Router();
 
@@ -638,6 +644,27 @@ router.get('/:id', async (req: Request, res: Response) => {
                 id: true,
                 code: true,
                 name: true,
+                description: true,
+                customerId: true,
+                supplierId: true,
+                Customer: {
+                  select: {
+                    name: true,
+                    address: true,
+                    area: true,
+                    contactNo: true,
+                    cellNumber: true,
+                  },
+                },
+                Supplier: {
+                  select: {
+                    name: true,
+                    companyName: true,
+                    address: true,
+                    city: true,
+                    phone: true,
+                  },
+                },
                 Subgroup: {
                   select: {
                     code: true,
@@ -658,6 +685,10 @@ router.get('/:id', async (req: Request, res: Response) => {
     }
 
     const mode = resolveVoucherCashBankMode(voucher);
+    const createdBy = await lookupDocumentCreator(
+      voucher.id,
+      voucher.createdBy,
+    );
 
     res.json({
       data: {
@@ -689,6 +720,7 @@ router.get('/:id', async (req: Request, res: Response) => {
         totalDebit: voucher.totalDebit,
         totalCredit: voucher.totalCredit,
         status: voucher.status,
+        createdBy,
         storeId: (voucher as any).storeId,
         adjustmentId: (voucher as any).adjustmentId,
         isSystemGenerated: (voucher as any).isSystemGenerated,
@@ -875,6 +907,17 @@ router.post('/', async (req: Request, res: Response) => {
         },
       },
     });
+
+    if (voucherWithEntries) {
+      try {
+        await syncInvoicePaymentsForReceiptVoucher(voucherWithEntries);
+      } catch (syncError: any) {
+        console.error(
+          `[Voucher] Failed to sync invoice payment status for ${voucher.voucherNumber}:`,
+          syncError?.message || syncError,
+        );
+      }
+    }
 
     let mode: 'cash' | 'online' | 'cash+online' | undefined;
     if (voucherWithEntries) {
@@ -1231,6 +1274,28 @@ router.put('/:id', async (req: Request, res: Response) => {
         })) ?? updatedVoucher;
     }
 
+    try {
+      const previousCustomerIds = await customerIdsFromAccountIds(
+        existingVoucher.VoucherEntry.map((entry) => entry.accountId),
+      );
+      const nextEntries =
+        (updatedVoucher as any)?.VoucherEntry ||
+        existingVoucher.VoucherEntry ||
+        [];
+      const nextCustomerIds = await customerIdsFromAccountIds(
+        nextEntries.map((entry: any) => entry.accountId),
+      );
+      await syncCustomerInvoicePayments([
+        ...previousCustomerIds,
+        ...nextCustomerIds,
+      ]);
+    } catch (syncError: any) {
+      console.error(
+        `[Voucher] Failed to sync invoice payment status after editing ${existingVoucher.voucherNumber}:`,
+        syncError?.message || syncError,
+      );
+    }
+
     res.json({
       data: {
         id: updatedVoucher!.id,
@@ -1349,6 +1414,10 @@ router.delete('/:id', async (req: Request, res: Response) => {
 
     }
 
+    const deletedCustomerIds = await customerIdsFromAccountIds(
+      voucher.VoucherEntry.map((entry) => entry.accountId),
+    );
+
     // Delete voucher entries (will cascade, but explicit for clarity)
     await prisma.voucherEntry.deleteMany({
       where: { voucherId: id },
@@ -1358,6 +1427,17 @@ router.delete('/:id', async (req: Request, res: Response) => {
     await prisma.voucher.delete({
       where: { id },
     });
+
+    if (deletedCustomerIds.length) {
+      try {
+        await syncCustomerInvoicePayments(deletedCustomerIds);
+      } catch (syncError: any) {
+        console.error(
+          `[Voucher] Failed to sync invoice payment status after deleting ${voucher.voucherNumber}:`,
+          syncError?.message || syncError,
+        );
+      }
+    }
 
     res.json({
       message: 'Voucher deleted successfully',

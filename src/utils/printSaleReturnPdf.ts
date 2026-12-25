@@ -29,7 +29,6 @@ export type SaleReturnPdfInput = {
   totalReceivable?: number;
   /** Column ids to print (see SALE_RETURN_PRINT_COLUMNS); defaults to all. */
   columns?: string[];
-  orientation?: "portrait" | "landscape";
 };
 
 export const SALE_RETURN_PRINT_COLUMNS = [
@@ -61,8 +60,8 @@ const PLAIN_TABLE = {
   theme: "plain" as const,
   styles: {
     font: "helvetica",
-    fontSize: 9,
-    cellPadding: 2,
+    fontSize: 8,
+    cellPadding: 1.3,
     textColor: [0, 0, 0] as [number, number, number],
     fillColor: [255, 255, 255] as [number, number, number],
     lineColor: [180, 180, 180] as [number, number, number],
@@ -74,62 +73,62 @@ const PLAIN_TABLE = {
     fillColor: [22, 100, 218] as [number, number, number],
     textColor: [255, 255, 255] as [number, number, number],
     fontStyle: "bold" as const,
-    fontSize: 9,
+    fontSize: 8,
   },
 };
 
 export const printSaleReturnPdf = (input: SaleReturnPdfInput): boolean => {
+  // Same paper as GST sales invoice: A5 landscape.
   const doc = new jsPDF({
-    orientation: input.orientation === "landscape" ? "landscape" : "portrait",
+    orientation: "landscape",
     unit: "mm",
-    format: "a4",
+    format: "a5",
   });
   const pageW = doc.internal.pageSize.getWidth();
-  const marginL = 14;
-  const marginR = 14;
+  const pageH = doc.internal.pageSize.getHeight();
+  const marginL = 8;
+  const marginR = 8;
+  const marginB = 8;
   const contentW = pageW - marginL - marginR;
-  let y = 18;
+  let y = 10;
 
-  // Centered title
   doc.setTextColor(0, 0, 0);
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(18);
+  doc.setFontSize(14);
   doc.text("SALE RETURN", pageW / 2, y, { align: "center" });
-  y += 8;
+  y += 5.5;
 
   doc.setFont("helvetica", "normal");
-  doc.setFontSize(11);
-  doc.text(`Invoice : ${input.invoiceNo || "-"}`, pageW / 2, y, {
-    align: "center",
-  });
+  doc.setFontSize(9);
+  doc.text(
+    `Invoice : ${input.invoiceNo || "-"}    Date: ${input.returnDate || "-"}`,
+    pageW / 2,
+    y,
+    { align: "center" },
+  );
   y += 6;
-  doc.text(`Date: ${input.returnDate || "-"}`, pageW / 2, y, {
-    align: "center",
-  });
-  y += 10;
 
-  // Customer header bar
   doc.setFillColor(22, 100, 218);
-  doc.rect(marginL, y, contentW, 7, "F");
+  doc.rect(marginL, y, contentW, 5.5, "F");
   doc.setTextColor(255, 255, 255);
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(10);
-  doc.text("Customer", marginL + 3, y + 4.8);
-  y += 7;
+  doc.setFontSize(8.5);
+  doc.text("Customer", marginL + 2.5, y + 3.8);
+  y += 5.5;
 
   doc.setDrawColor(200, 200, 200);
   doc.setFillColor(255, 255, 255);
-  doc.rect(marginL, y, contentW, 14, "S");
+  doc.rect(marginL, y, contentW, 10, "S");
   doc.setTextColor(0, 0, 0);
   doc.setFont("helvetica", "normal");
-  doc.setFontSize(10);
-  doc.text(`Name: ${input.customerName || "-"}`, marginL + 3, y + 5.5);
+  doc.setFontSize(8.5);
+  doc.text(`Name: ${input.customerName || "-"}`, marginL + 2.5, y + 4);
   doc.text(
     `Contact: ${String(input.contact || "").trim() || "N/A"}`,
-    marginL + 3,
-    y + 11,
+    marginL + 2.5,
+    y + 8.2,
   );
-  y += 18;
+  y += 12;
 
   const items = input.items || [];
   const requested = new Set(
@@ -172,7 +171,7 @@ export const printSaleReturnPdf = (input: SaleReturnPdfInput): boolean => {
   autoTable(doc, {
     ...PLAIN_TABLE,
     startY: y,
-    margin: { left: marginL, right: marginR },
+    margin: { left: marginL, right: marginR, bottom: marginB },
     head: [visibleCols.map((c) => c.header)],
     body: tableBody,
     columnStyles: Object.fromEntries(
@@ -191,37 +190,43 @@ export const printSaleReturnPdf = (input: SaleReturnPdfInput): boolean => {
   const lastY =
     (doc as jsPDF & { lastAutoTable?: { finalY: number } }).lastAutoTable
       ?.finalY || y;
-  y = lastY + 12;
-  // Totals block + signature need ~85mm; move to a fresh page if they won't fit.
-  const pageH = doc.internal.pageSize.getHeight();
-  if (y + 85 > pageH - 10) {
+  y = lastY + 7;
+  const totalsBlockH =
+    8 +
+    (Number.isFinite(input.balBf as number) &&
+    Number.isFinite(input.totalReceivable as number)
+      ? 7
+      : 5) *
+      4.6 +
+    16;
+  if (y + totalsBlockH > pageH - marginB) {
     doc.addPage();
-    y = 20;
+    y = 12;
   }
 
   const noteX = marginL;
-  const totalsX = pageW - marginR - 75;
-  const labelW = 42;
-  const valueW = 33;
+  const totalsX = pageW - marginR - 72;
+  const labelW = 40;
+  const valueW = 32;
 
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(9);
+  doc.setFontSize(8);
   doc.setTextColor(0, 0, 0);
   doc.text("NOTE:", noteX, y);
 
   doc.setFont("helvetica", "normal");
-  doc.setFontSize(8);
+  doc.setFontSize(7);
   doc.setTextColor(80, 80, 80);
   const notes = [
     "All manufacturer's Names, Numbers, Symbols and Descriptions are used for reference.",
     "Document invalid without authorised signature and stamp.",
     "Goods once sold can not be taken back.",
   ];
-  let noteY = y + 5;
+  let noteY = y + 4;
   for (const line of notes) {
-    const wrapped = doc.splitTextToSize(line, totalsX - noteX - 8);
+    const wrapped = doc.splitTextToSize(line, totalsX - noteX - 6);
     doc.text(wrapped, noteX, noteY);
-    noteY += wrapped.length * 4 + 1;
+    noteY += wrapped.length * 3.2 + 0.6;
   }
 
   const moneyRows: Array<{ label: string; value: number; bold?: boolean }> = [
@@ -250,7 +255,7 @@ export const printSaleReturnPdf = (input: SaleReturnPdfInput): boolean => {
   let totalsY = y;
   for (const row of moneyRows) {
     doc.setFont("helvetica", row.bold ? "bold" : "normal");
-    doc.setFontSize(row.bold ? 10 : 9);
+    doc.setFontSize(row.bold ? 8.5 : 8);
     doc.setTextColor(0, 0, 0);
     doc.text(row.label, totalsX + labelW, totalsY, { align: "right" });
     doc.text(
@@ -259,19 +264,22 @@ export const printSaleReturnPdf = (input: SaleReturnPdfInput): boolean => {
       totalsY,
       { align: "right" },
     );
-    totalsY += 6;
+    totalsY += 4.6;
   }
 
-  const signatureY = Math.max(noteY, totalsY) + 28;
+  const signatureY = Math.min(
+    Math.max(noteY, totalsY) + 12,
+    pageH - marginB - 6,
+  );
   doc.setDrawColor(0, 0, 0);
   doc.setLineWidth(0.3);
-  const sigLineW = 50;
+  const sigLineW = 42;
   const sigX = pageW - marginR - sigLineW;
   doc.line(sigX, signatureY, sigX + sigLineW, signatureY);
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(10);
+  doc.setFontSize(8);
   doc.setTextColor(0, 0, 0);
-  doc.text("Authorised Signature", sigX + sigLineW / 2, signatureY + 6, {
+  doc.text("Authorised Signature", sigX + sigLineW / 2, signatureY + 4.5, {
     align: "center",
   });
 

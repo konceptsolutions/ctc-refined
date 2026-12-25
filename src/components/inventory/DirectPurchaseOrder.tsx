@@ -10,7 +10,10 @@ import {
   formatPurchasePrice,
   roundPurchasePrice,
 } from "@/utils/purchasePriceRound";
-import { printTransferInPdf } from "@/utils/printTransferInPdf";
+import {
+  printLocalPurchaseOrderPdf,
+  printTransferInPdf,
+} from "@/utils/printTransferInPdf";
 import { SalesInquiry } from "@/components/sales/SalesInquiry";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import {
@@ -116,6 +119,7 @@ interface DirectPurchaseOrder {
   /** Store user who received this local PO */
   receivedBy?: string;
   receivedAt?: string;
+  createdBy?: string | null;
   items: DirectPurchaseOrderItem[];
   account: string;
 }
@@ -536,7 +540,7 @@ export const DirectPurchaseOrder = ({
   };
 
   // Fetch stores
-  const fetchStores = async () => {
+  const fetchStores = useCallback(async () => {
     try {
       const response = await apiClient.getStores() as any;
       const storesData = response.data || response;
@@ -546,10 +550,10 @@ export const DirectPurchaseOrder = ({
     } catch (error: any) {
       // Keep UI usable if stores request fails.
     }
-  };
+  }, []);
 
   // Fetch parts
-  const fetchParts = async () => {
+  const fetchParts = useCallback(async () => {
     try {
       // Load ALL active parts so the dropdown can show everything
       const response = await apiClient.getParts({ page: 1, limit: "all", status: "active" }) as any;
@@ -574,10 +578,10 @@ export const DirectPurchaseOrder = ({
     } catch (error: any) {
       // Keep UI usable if parts request fails.
     }
-  };
+  }, []);
 
   // Fetch brands from API
-  const fetchBrands = async () => {
+  const fetchBrands = useCallback(async () => {
     try {
       const response = await apiClient.getBrands() as any;
       // API returns array directly or wrapped in data property
@@ -604,10 +608,10 @@ export const DirectPurchaseOrder = ({
     } catch (error: any) {
       setBrands([]);
     }
-  };
+  }, []);
 
   // Fetch suppliers from API
-  const fetchSuppliers = async () => {
+  const fetchSuppliers = useCallback(async () => {
     try {
       const response = await apiClient.getSuppliers({
         status: "active",
@@ -632,9 +636,9 @@ export const DirectPurchaseOrder = ({
     } catch (error: any) {
       setSuppliers([]);
     }
-  };
+  }, []);
 
-  const mapPaymentAccounts = (accountsData: any[]) => {
+  const mapPaymentAccounts = useCallback((accountsData: any[]) => {
     const filtered = accountsData.filter((acc: any) => {
       if (!acc || !acc.id || !acc.name) return false;
       const status = (acc.status || "").toLowerCase();
@@ -658,9 +662,9 @@ export const DirectPurchaseOrder = ({
       label: `${acc.code} - ${acc.name}`,
     }));
     return { options, balanceMap };
-  };
+  }, []);
 
-  const fetchAccounts = async () => {
+  const fetchAccounts = useCallback(async () => {
     try {
       // Cash/bank list via dropdowns — any auth user (no module.accounting required).
       const response = (await apiClient.getPaymentAccounts()) as any;
@@ -674,9 +678,9 @@ export const DirectPurchaseOrder = ({
       console.error("Failed to load payment accounts for DPO:", error);
       setAccounts([]);
     }
-  };
+  }, [mapPaymentAccounts]);
 
-  const fetchBankCashAccounts = async () => {
+  const fetchBankCashAccounts = useCallback(async () => {
     try {
       const response = (await apiClient.getPaymentAccounts()) as any;
       const accountsData = Array.isArray(response)
@@ -689,16 +693,16 @@ export const DirectPurchaseOrder = ({
       console.error("Failed to load bank/cash accounts for DPO:", error);
       setBankCashAccounts([]);
     }
-  };
+  }, [mapPaymentAccounts]);
 
-  const fetchPayableAccounts = async () => {
+  const fetchPayableAccounts = useCallback(async () => {
     // Expense payable account is fixed to "Local Purchase Freight" in the UI;
     // keep empty list so purchase users are not blocked by /accounting/accounts 403.
     setPayableAccounts([]);
-  };
+  }, []);
 
   // Fetch expense types from API
-  const fetchExpenseTypes = async () => {
+  const fetchExpenseTypes = useCallback(async () => {
     try {
       const response = await apiClient.getExpenseTypes({
         status: 'Active',
@@ -727,7 +731,7 @@ export const DirectPurchaseOrder = ({
       // If API fails, show empty list (user must create expense types first)
       setExpenseTypes([]);
     }
-  };
+  }, []);
 
   // Add item to form
   const handleAddItem = useCallback(() => {
@@ -787,7 +791,17 @@ export const DirectPurchaseOrder = ({
     fetchPayableAccounts();
     fetchExpenseTypes();
     fetchBankCashAccounts();
-  }, [isTransferIn]);
+  }, [
+    isTransferIn,
+    fetchStores,
+    fetchParts,
+    fetchBrands,
+    fetchSuppliers,
+    fetchAccounts,
+    fetchPayableAccounts,
+    fetchExpenseTypes,
+    fetchBankCashAccounts,
+  ]);
 
   useEffect(() => {
     if (!isTransferIn) return;
@@ -1085,6 +1099,7 @@ export const DirectPurchaseOrder = ({
       : dpo.receivedAt
         ? formatUiDate(dpo.receivedAt) || ""
         : "",
+    createdBy: dpo.createdBy || dpo.created_by || null,
     account: dpo.account || "",
     items: (dpo.items || []).map((item: any) => ({
       id: item.id,
@@ -2060,8 +2075,8 @@ export const DirectPurchaseOrder = ({
   };
 
   const handlePrintDocument = (order: DirectPurchaseOrder) => {
-    const opened = printTransferInPdf({
-      title: isTransferIn ? "Transfer In" : "Local Purchase Order",
+    const printInput = {
+      title: isTransferIn ? "Stock In" : "Local Purchase Order",
       orderNumberLabel: labels.orderNumberLabel,
       partyFieldLabel: labels.partyFieldLabel,
       orderNo: order.dpoNo,
@@ -2075,6 +2090,8 @@ export const DirectPurchaseOrder = ({
       discount: order.discount,
       totalExpenses: order.totalExpenses,
       grandTotal: order.grandTotal,
+      createdBy: order.createdBy || null,
+      receivedBy: order.receivedBy || null,
       items: order.items.map((item) => ({
         partNo: item.partNo,
         masterPartNo: item.masterPartNo,
@@ -2085,7 +2102,10 @@ export const DirectPurchaseOrder = ({
         purchasePrice: item.purchasePrice,
         amount: item.amount,
       })),
-    });
+    };
+    const opened = isTransferIn
+      ? printTransferInPdf(printInput)
+      : printLocalPurchaseOrderPdf(printInput);
     if (!opened) {
       toast.error("Please allow pop-ups to print");
     }
@@ -4054,7 +4074,7 @@ export const DirectPurchaseOrder = ({
               <Button className={PRINT_BUTTON_CLASS}
                 type="button"
                 variant="outline"
-                onClick={() => handlePrintDocument(selectedOrder)}
+                onClick={() => void handlePrintOrderFromList(selectedOrder)}
               >
                 <Printer className="w-4 h-4 mr-2" />
                 Print

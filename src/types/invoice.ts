@@ -116,6 +116,7 @@ export interface InvoiceItem {
   tempMasterPartNo?: string;
   tempBrand?: string;
   partNo: string;
+  masterPartNo?: string;
   description: string;
   orderedQty: number;
   deliveredQty: number;
@@ -166,6 +167,8 @@ export interface Invoice {
   customerId: string;
   customerName: string;
   salesPerson: string;
+  /** User who created the document, resolved from activity logs when available. */
+  createdBy?: string | null;
   items: InvoiceItem[];
   subtotal: number;
   overallDiscount: number;

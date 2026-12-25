@@ -2,6 +2,11 @@ import { useState, useMemo, useEffect } from "react";
 import { format } from "date-fns";
 import { apiClient } from "@/lib/api";
 import { formatUiDate } from "@/utils/dateUtils";
+import { printPurchaseReturnPdf } from "@/utils/printPurchaseReturnPdf";
+import {
+    PRINT_BUTTON_CLASS,
+    PRINT_ICON_BUTTON_CLASS,
+} from "@/components/ui/PrintPdfButton";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import {
     AlertDialog,
@@ -21,6 +26,7 @@ import {
     RotateCcw,
     Check,
     Ban,
+    Printer,
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -87,7 +93,7 @@ interface DPOReturn {
 type ViewMode = "list" | "create";
 
 export const DPOReturn = () => {
-    const { canApprove, canStatus, canDelete } = usePageActions(
+    const { canApprove, canStatus, canDelete, canPrint } = usePageActions(
         "inventory.dpo-return",
     );
     // Returns state
@@ -164,6 +170,62 @@ export const DPOReturn = () => {
     useEffect(() => {
         fetchReturns();
     }, [currentPage, itemsPerPage, statusFilter]);
+
+    const handlePrintReturn = async (id: string) => {
+        try {
+            setLoading(true);
+            const response = (await apiClient.getDpoReturn(id)) as any;
+            if (response?.error) {
+                toast.error(response.error);
+                return;
+            }
+            const dpoReturn = response?.data || response;
+            const supplier =
+                dpoReturn?.Supplier ||
+                dpoReturn?.DirectPurchaseOrder?.Supplier ||
+                null;
+            const opened = printPurchaseReturnPdf({
+                returnNo: dpoReturn?.returnNumber || "",
+                lpoNo: dpoReturn?.DirectPurchaseOrder?.dpoNumber || "",
+                returnDate: dpoReturn?.returnDate,
+                supplierName:
+                    supplier?.companyName || supplier?.name || "Supplier",
+                supplierAddress: supplier?.address || "",
+                supplierCity: supplier?.city || "",
+                supplierPhone: supplier?.phone || "",
+                term: supplier?.paymentTerms || "",
+                createdBy: dpoReturn?.createdBy || dpoReturn?.created_by || null,
+                reason: dpoReturn?.reason || "",
+                totalAmount: Number(dpoReturn?.totalAmount || 0),
+                deduction: Number(dpoReturn?.deduction || 0),
+                netAmount: Number(
+                    dpoReturn?.netAmount || dpoReturn?.totalAmount || 0,
+                ),
+                items: (dpoReturn?.DirectPurchaseOrderReturnItem || []).map(
+                    (item: any) => ({
+                        partNo: item.Part?.partNo || "",
+                        masterPartNo:
+                            item.Part?.MasterPart?.masterPartNo ||
+                            item.Part?.masterPartNo ||
+                            "",
+                        description: item.Part?.description || "",
+                        brand: item.Part?.Brand?.name || "",
+                        uom: item.Part?.uom || "NOS",
+                        returnQuantity: item.returnQuantity,
+                        price: item.originalPurchasePrice,
+                        amount: item.amount,
+                    }),
+                ),
+            });
+            if (!opened) {
+                toast.error("Please allow pop-ups to print");
+            }
+        } catch (error: any) {
+            toast.error(error?.message || "Failed to print purchase return");
+        } finally {
+            setLoading(false);
+        }
+    };
 
     const handleApprove = async (id: string) => {
         try {
@@ -330,6 +392,21 @@ export const DPOReturn = () => {
                                                     <Eye className="w-4 h-4" />
                                                 </Button>
                                             </ActionButtonTooltip>
+                                            {canPrint && (
+                                                <ActionButtonTooltip label="Print">
+                                                    <Button
+                                                        variant="outline"
+                                                        size="icon"
+                                                        className={PRINT_ICON_BUTTON_CLASS}
+                                                        disabled={loading}
+                                                        onClick={() =>
+                                                            void handlePrintReturn(ret.id)
+                                                        }
+                                                    >
+                                                        <Printer className="w-4 h-4" />
+                                                    </Button>
+                                                </ActionButtonTooltip>
+                                            )}
 
                                             {ret.status === "pending" && (
                                                 <>
@@ -470,6 +547,22 @@ export const DPOReturn = () => {
                                     </div>
                                 </div>
                             </div>
+
+                            {canPrint && selectedReturn && (
+                                <DialogFooter className="p-4 bg-muted/30 border-t border-border gap-2 shrink-0">
+                                    <Button
+                                        variant="outline"
+                                        className={PRINT_BUTTON_CLASS}
+                                        disabled={loading}
+                                        onClick={() =>
+                                            void handlePrintReturn(selectedReturn.id)
+                                        }
+                                    >
+                                        <Printer className="w-4 h-4 mr-2" />
+                                        Print
+                                    </Button>
+                                </DialogFooter>
+                            )}
 
                             {selectedReturn.status === "pending" && (canApprove || canStatus) && (
                                 <DialogFooter className="p-4 bg-muted/30 border-t border-border gap-2 shrink-0">

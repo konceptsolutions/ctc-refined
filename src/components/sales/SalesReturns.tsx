@@ -376,9 +376,6 @@ export const SalesReturns = () => {
   const [selectedReturn, setSelectedReturn] = useState<SalesReturn | null>(null);
   const [showReturnPrintDialog, setShowReturnPrintDialog] = useState(false);
   const [printReturnWithBalance, setPrintReturnWithBalance] = useState(true);
-  const [printReturnOrientation, setPrintReturnOrientation] = useState<
-    "portrait" | "landscape"
-  >("portrait");
   const [selectedReturnPrintColumns, setSelectedReturnPrintColumns] = useState<
     string[]
   >(SALE_RETURN_PRINT_COLUMNS.map((c) => c.id));
@@ -1276,7 +1273,6 @@ export const SalesReturns = () => {
       balBf,
       totalReceivable,
       columns: selectedReturnPrintColumns,
-      orientation: printReturnOrientation,
       invoiceNo: selectedReturn.invoiceNo,
       returnDate: selectedReturn.returnDate,
       customerName: selectedReturn.customerName,
@@ -1842,31 +1838,9 @@ export const SalesReturns = () => {
                 </label>
               </div>
             </div>
-            <div className="space-y-2">
-              <Label className="text-sm font-medium">Page orientation</Label>
-              <div className="flex flex-col gap-2">
-                <label className="flex items-center gap-2 cursor-pointer text-sm">
-                  <input
-                    type="radio"
-                    name="return-print-orientation"
-                    checked={printReturnOrientation === "portrait"}
-                    onChange={() => setPrintReturnOrientation("portrait")}
-                    className="h-4 w-4"
-                  />
-                  Portrait
-                </label>
-                <label className="flex items-center gap-2 cursor-pointer text-sm">
-                  <input
-                    type="radio"
-                    name="return-print-orientation"
-                    checked={printReturnOrientation === "landscape"}
-                    onChange={() => setPrintReturnOrientation("landscape")}
-                    className="h-4 w-4"
-                  />
-                  Landscape
-                </label>
-              </div>
-            </div>
+            <p className="text-xs text-muted-foreground">
+              Prints on A5 landscape, same paper size as the sales invoice.
+            </p>
             <div className="space-y-2">
               <Label className="text-sm font-medium">Columns</Label>
               <div className="space-y-3">

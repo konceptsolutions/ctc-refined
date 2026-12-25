@@ -13,6 +13,37 @@ import {
 } from "../utils/salesInvoiceItemPart.js";
 import { getPartFamilyIds } from "../utils/partFamilySearch.js";
 import { createPartFromTemporaryInput } from "../utils/createPartFromTemporary.js";
+import { syncCustomerInvoicePayments } from "../utils/syncCustomerInvoicePayments.js";
+import { lookupDocumentCreator } from "../utils/documentCreator.js";
+
+async function syncInvoicePaymentsForCustomer(
+  customerId?: string | null,
+): Promise<void> {
+  const id = String(customerId || "").trim();
+  if (!id) return;
+  try {
+    await syncCustomerInvoicePayments([id]);
+  } catch (error: any) {
+    console.error(
+      `[Sales] Failed to sync invoice payment status for customer ${id}:`,
+      error?.message || error,
+    );
+  }
+}
+
+async function updateSalesInvoicePaidFields(
+  id: string,
+  data: {
+    paidAmount?: number;
+    salePaidAmount?: number;
+    paymentStatus?: string;
+  },
+): Promise<void> {
+  await prisma.salesInvoice.update({
+    where: { id },
+    data: data as Prisma.SalesInvoiceUncheckedUpdateInput,
+  });
+}
 
 const router = express.Router();
 
@@ -1806,6 +1837,7 @@ router.post(
           taxPercentage: q.taxPercentage ?? undefined,
           grandTotal,
           paidAmount: paidAmount || 0,
+          salePaidAmount: paidAmount || 0,
           status: "pending",
           paymentStatus:
             paidAmount >= grandTotal
@@ -1965,7 +1997,9 @@ router.post(
         // }
       }
 
-      const updatedInvoice = await prisma.salesInvoice.findUnique({
+      await syncInvoicePaymentsForCustomer(invoiceResult.customerId);
+
+      const syncedInvoice = await prisma.salesInvoice.findUnique({
         where: { id: invoiceResult.id },
         include: {
           SalesInvoiceItem: {
@@ -1978,7 +2012,7 @@ router.post(
       });
 
       res.json({
-        ...updatedInvoice,
+        ...syncedInvoice,
         excludedTemporaryItems: temporaryExcluded.map((item: any) => ({
           partNo: item.partNo,
           description: item.description || "",
@@ -2300,7 +2334,7 @@ router.get("/invoices/:id", async (req: Request, res: Response) => {
     // live customer balance (do not pretend this invoice is already posted).
     let previousBalance: number | undefined;
     let customerBalance: number | undefined;
-    const receivableEntry = await prisma.voucherEntry.findFirst({
+    let receivableEntry = await prisma.voucherEntry.findFirst({
       where: {
         salesInvoiceId: id,
         accountId: { not: null },
@@ -2324,7 +2358,7 @@ router.get("/invoices/:id", async (req: Request, res: Response) => {
       orderBy: [{ Voucher: { date: "asc" } }, { sortOrder: "asc" }],
     });
 
-    const receivableAccount =
+    let receivableAccount =
       receivableEntry?.Account ||
       (invoice.customerId
         ? await findCustomerReceivableAccount(
@@ -2332,6 +2366,41 @@ router.get("/invoices/:id", async (req: Request, res: Response) => {
             invoice.customerName,
           )
         : null);
+
+    // Transfer Out posts to the selected branch ledger (1106), not subgroup 105.
+    if (invoice.customerType === "transfer" && invoice.accountId) {
+      const branchAccount = await prisma.account.findUnique({
+        where: { id: invoice.accountId },
+        include: {
+          Subgroup: {
+            include: { MainGroup: true },
+          },
+        },
+      });
+      if (branchAccount) {
+        receivableAccount = branchAccount;
+        receivableEntry = await prisma.voucherEntry.findFirst({
+          where: {
+            salesInvoiceId: id,
+            accountId: branchAccount.id,
+            Voucher: { status: "posted" },
+          },
+          include: {
+            Voucher: {
+              select: { id: true, date: true, createdAt: true },
+            },
+            Account: {
+              include: {
+                Subgroup: {
+                  include: { MainGroup: true },
+                },
+              },
+            },
+          },
+          orderBy: [{ Voucher: { date: "asc" } }, { sortOrder: "asc" }],
+        });
+      }
+    }
 
     if (receivableAccount?.id) {
       const accountType =
@@ -2407,8 +2476,11 @@ router.get("/invoices/:id", async (req: Request, res: Response) => {
       orderBy: { createdAt: "asc" },
     });
 
+    const createdBy = await lookupDocumentCreator(invoice.id, invoice.salesPerson);
+
     res.json({
       ...invoice,
+      createdBy,
       SalesInvoiceItem: hydrateSalesInvoiceItems(invoice.SalesInvoiceItem),
       stockMovements,
       previousBalance,
@@ -2986,6 +3058,7 @@ router.post("/invoices", async (req: Request, res: Response) => {
           taxPercentage: taxPercentage != null ? Number(taxPercentage) : null,
           grandTotal: computedGrandTotal,
           paidAmount: resolvedPaidAmount,
+          salePaidAmount: resolvedPaidAmount,
           bankAmount: parsedBankAmount,
           cashAmount: parsedCashAmount,
           status: "pending",
@@ -3779,6 +3852,8 @@ router.post("/invoices", async (req: Request, res: Response) => {
       }
     }
 
+    await syncInvoicePaymentsForCustomer(invoice.customerId || customerId);
+
     const updatedInvoice = await prisma.salesInvoice.findUnique({
       where: { id: invoice.id },
       include: {
@@ -3949,6 +4024,7 @@ router.put("/invoices/:id", async (req: Request, res: Response) => {
       }
 
       updateData.paidAmount = payment.totalPaid;
+      updateData.salePaidAmount = payment.totalPaid;
       updateData.bankAmount = payment.bankAmt;
       updateData.cashAmount = payment.cashAmt;
       updateData.accountId = payment.legacyAccountId;
@@ -4206,12 +4282,33 @@ router.put("/invoices/:id", async (req: Request, res: Response) => {
       });
     }
 
+    await syncInvoicePaymentsForCustomer(
+      updatedInvoice.customerId || existingInvoice.customerId || customerId,
+    );
+
+    const syncedInvoice = await prisma.salesInvoice.findUnique({
+      where: { id },
+      include: {
+        SalesInvoiceItem: {
+          include: {
+            Part: true,
+          },
+        },
+        DeliveryLog: {
+          include: {
+            DeliveryLogItem: true,
+          },
+        },
+        Receivable: true,
+      },
+    });
+
     const freightForResponse =
       freightCharges !== undefined
         ? Number(freightCharges || 0)
         : Number((existingInvoice as { freightCharges?: number }).freightCharges ?? 0);
     res.json({
-      ...updatedInvoice,
+      ...(syncedInvoice || updatedInvoice),
       freightCharges: freightForResponse,
     });
   } catch (error: any) {
@@ -4696,6 +4793,11 @@ router.post("/invoices/:id/payment", async (req: Request, res: Response) => {
       return res.status(404).json({ error: "Invoice not found" });
     }
 
+    const existingSalePaid =
+      Number((invoice as any).salePaidAmount || 0) > 0.009
+        ? Number((invoice as any).salePaidAmount || 0)
+        : Number(invoice.cashAmount || 0) + Number(invoice.bankAmount || 0);
+    const newSalePaid = existingSalePaid + paymentAmount;
     const newPaidAmount = invoice.paidAmount + paymentAmount;
     const newPaymentStatus =
       newPaidAmount >= invoice.grandTotal
@@ -4704,12 +4806,10 @@ router.post("/invoices/:id/payment", async (req: Request, res: Response) => {
           ? "partial"
           : "unpaid";
 
-    await prisma.salesInvoice.update({
-      where: { id },
-      data: {
-        paidAmount: newPaidAmount,
-        paymentStatus: newPaymentStatus,
-      },
+    await updateSalesInvoicePaidFields(id, {
+      paidAmount: newPaidAmount,
+      salePaidAmount: newSalePaid,
+      paymentStatus: newPaymentStatus,
     });
 
     // Update receivable if exists
@@ -4872,6 +4972,8 @@ router.post("/invoices/:id/payment", async (req: Request, res: Response) => {
       });
     }
 
+    await syncInvoicePaymentsForCustomer(invoice.customerId);
+
     const updatedInvoice = await prisma.salesInvoice.findUnique({
       where: { id },
       include: {
@@ -4923,12 +5025,10 @@ router.post(
 
       const grandTotal = Number(invoice.grandTotal) || 0;
 
-      await prisma.salesInvoice.update({
-        where: { id },
-        data: {
-          paymentStatus: "paid",
-          paidAmount: grandTotal,
-        },
+      await updateSalesInvoicePaidFields(id, {
+        paymentStatus: "paid",
+        paidAmount: grandTotal,
+        salePaidAmount: grandTotal,
       });
 
       if (invoice.Receivable) {
@@ -4942,6 +5042,8 @@ router.post(
           },
         });
       }
+
+      await syncInvoicePaymentsForCustomer(invoice.customerId);
 
       const updatedInvoice = await prisma.salesInvoice.findUnique({
         where: { id },
@@ -6053,6 +6155,8 @@ router.post("/invoices/:id/cancel", async (req: Request, res: Response) => {
       data: { status: "cancelled" },
     });
 
+    await syncInvoicePaymentsForCustomer(invoice.customerId);
+
     res.json({ success: true, message: "Invoice cancelled successfully" });
   } catch (error: any) {
     res.status(500).json({ error: error.message });
@@ -6095,6 +6199,8 @@ router.delete(
         });
       });
 
+      await syncInvoicePaymentsForCustomer(invoice.customerId);
+
       res.json({
         success: true,
         message: "Invoice soft deleted successfully (basic version)",
@@ -6130,6 +6236,8 @@ router.delete("/invoices/:id", async (req: Request, res: Response) => {
     await prisma.salesInvoice.delete({
       where: { id },
     });
+
+    await syncInvoicePaymentsForCustomer(invoice.customerId);
 
     res.json({ success: true });
   } catch (error: any) {
@@ -6528,6 +6636,14 @@ router.post("/invoices/bulk-reverse", async (req: Request, res: Response) => {
         newStatus,
       };
     });
+
+    if (String(result.newStatus || "").toLowerCase() === "cancelled") {
+      const cancelledInvoice = await prisma.salesInvoice.findUnique({
+        where: { id: invoiceId },
+        select: { customerId: true },
+      });
+      await syncInvoicePaymentsForCustomer(cancelledInvoice?.customerId);
+    }
 
     res.json({
       success: true,

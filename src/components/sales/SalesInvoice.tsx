@@ -111,6 +111,7 @@ import { PartIdentityBadges } from "@/components/parts/PartIdentityBadges";
 import { printDeliveryChallan, getChallanItemLocation } from "@/lib/printDeliveryChallan";
 import { printSalesInvoicePdf } from "@/utils/printSalesInvoicePdf";
 import { printSalesQuotationPdf } from "@/utils/printSalesQuotationPdf";
+import { printTransferOutPdf } from "@/utils/printTransferOutPdf";
 import {
   DEFAULT_SALES_QUOTATION_DELIVERY_DAYS,
   DEFAULT_SALES_QUOTATION_TERM,
@@ -207,6 +208,7 @@ function mapApiSalesInvoiceItemsToInvoiceItems(fullItems: any[]): InvoiceItem[] 
       id: item.id,
       partId: item.partId,
       partNo: linePart.partNo,
+      masterPartNo: linePart.masterPartNo,
       description: linePart.description,
       orderedQty: Number(item.orderedQty || 0),
       deliveredQty: Number(item.deliveredQty || 0),
@@ -7104,6 +7106,7 @@ export const SalesInvoice = ({
           invoice.deliveredTo ||
           null,
         remarks: fullInv?.remarks ?? fullInv?.notes ?? invoice.remarks ?? null,
+        createdBy: fullInv?.createdBy || invoice.createdBy || null,
         previousBalance:
           fullInv?.previousBalance != null
             ? Number(fullInv.previousBalance)
@@ -7337,6 +7340,29 @@ export const SalesInvoice = ({
     const usePreprintedLetterhead =
       options?.useLetterhead === true && isGstLetterhead;
     const printOrientation = options?.orientation ?? "landscape";
+
+    if (isTransferOut) {
+      await printTransferOutPdf({
+        invoice: printInvoice,
+        columns: Array.from(enabledColumns),
+        createdBy: printInvoice.createdBy || null,
+        contactNo: String(
+          matchedCustomer?.contactNo ||
+            matchedCustomer?.cellNumber ||
+            matchedCustomer?.phone ||
+            "",
+        ).trim(),
+        deliveredTo: String(
+          invoiceMeta.deliveredTo || invoiceMeta.delivered_to || "",
+        ),
+        remarks: String(invoiceMeta.remarks || invoiceMeta.notes || ""),
+        amountWords: currentAmountWords,
+        includeBalance,
+        balBf,
+        totalReceivable,
+      });
+      return;
+    }
 
     await printSalesInvoicePdf({
       invoice: printInvoice,
@@ -11428,7 +11454,9 @@ export const SalesInvoice = ({
                                     openSalesInvoicePrintDialog(inv)
                                   }
                                 >
-                                  Print Sales Invoice
+                                  {isTransferOut
+                                    ? "Print Stock Out"
+                                    : "Print Sales Invoice"}
                                 </DropdownMenuItem>
                                 <DropdownMenuItem
                                   onClick={() => handlePrintDeliveryChallan(inv)}
@@ -11920,7 +11948,7 @@ export const SalesInvoice = ({
                   }
                 >
                   <Printer className="w-4 h-4 mr-2" />
-                  Print Invoice
+                  {isTransferOut ? "Print Stock Out" : "Print Invoice"}
                 </Button>
                 <Button className={PRINT_BUTTON_CLASS}
                   variant="outline"
@@ -11960,13 +11988,16 @@ export const SalesInvoice = ({
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>
-              {isQuotation ? "Print Quotation" : "Print Invoice"}
+              {isQuotation
+                ? "Print Quotation"
+                : isTransferOut
+                  ? "Print Stock Out"
+                  : "Print Invoice"}
             </DialogTitle>
           </DialogHeader>
           <div className="space-y-4">
             {!isQuotation ? (
-              <>
-            <div className="space-y-2">
+              <div className="space-y-2">
               <Label className="text-sm font-medium">Balance on print</Label>
               <div className="flex flex-col gap-2">
                 <label className="flex items-center gap-2 cursor-pointer text-sm">
@@ -11987,10 +12018,15 @@ export const SalesInvoice = ({
                     onChange={() => setPrintInvoiceWithBalance(false)}
                     className="h-4 w-4"
                   />
-                  Without balance (current invoice amount only)
+                  {isTransferOut
+                    ? "Without balance (current Stock Out amount only)"
+                    : "Without balance (current invoice amount only)"}
                 </label>
               </div>
             </div>
+            ) : null}
+            {!isQuotation && !isTransferOut ? (
+              <>
             <div className="space-y-2">
               <Label className="text-sm font-medium">Page orientation</Label>
               <div className="flex flex-col gap-2">
@@ -12053,6 +12089,10 @@ export const SalesInvoice = ({
               </div>
             )}
               </>
+            ) : isTransferOut ? (
+              <p className="text-sm text-muted-foreground">
+                Transfer Out prints as a Stock Out sheet on the Crystal A5 landscape letterhead.
+              </p>
             ) : (
               <p className="text-sm text-muted-foreground">
                 Quotation prints on A4 portrait with terms and conditions at
