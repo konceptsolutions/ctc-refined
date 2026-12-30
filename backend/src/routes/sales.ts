@@ -5165,7 +5165,11 @@ router.put("/invoices/:id/status", async (req: Request, res: Response) => {
 
     // ─── Validate allowed transitions ───────────────────────────────────────
     // Allow delivery directly from pending if the user skips the explicit 'Approve' step
-    const deliveryStatuses = ["partially_delivered", "delivered"];
+    const deliveryStatuses = [
+      "partially_delivered",
+      "fully_delivered",
+      "delivered",
+    ];
     const preApprovalStatuses = ["pending", "on_hold"];
 
     if (
@@ -5177,9 +5181,18 @@ router.put("/invoices/:id/status", async (req: Request, res: Response) => {
       });
     }
 
-    if (status === "pending" && deliveryStatuses.includes(prevStatus)) {
+    // Any recorded delivery blocks un-approve, whatever the status label says;
+    // otherwise re-approval wipes the delivery stock-out while lines stay delivered.
+    const hasAnyDeliveredQty = invoice.SalesInvoiceItem.some(
+      (item) => (item.deliveredQty || 0) > 0,
+    );
+    if (
+      status === "pending" &&
+      (deliveryStatuses.includes(prevStatus) || hasAnyDeliveredQty)
+    ) {
       return res.status(400).json({
-        error: "Cannot un-approve an invoice that has already been delivered.",
+        error:
+          "Cannot un-approve an invoice that has already been delivered. Reverse the delivery first.",
       });
     }
 
@@ -5447,7 +5460,7 @@ router.put("/invoices/:id/status", async (req: Request, res: Response) => {
       });
       // On approve we do NOT keep stock out. Stock goes out only when delivery is recorded.
       // If we're approving from on_hold, restore PartRackShelf and remove "out" movements so stock is only out on delivery.
-      if (existingOut && status === "approved") {
+      if (existingOut && status === "approved" && prevStatus === "on_hold") {
         const outMovements = await prisma.stockMovement.findMany({
           where: {
             referenceType: { in: ["sales_invoice", "transfer_out"] },

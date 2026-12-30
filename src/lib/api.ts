@@ -4607,7 +4607,7 @@ class ApiClient {
     overallDiscount?: number;
     freightCharges?: number;
     tax?: number;
-    taxPercentage?: number;
+    taxPercentage?: number | null;
     totalAmount?: number;
     items: Array<{
       partId: string;
@@ -4644,7 +4644,7 @@ class ApiClient {
       overallDiscount?: number;
       freightCharges?: number;
       tax?: number;
-      taxPercentage?: number;
+      taxPercentage?: number | null;
       totalAmount?: number;
       items?: Array<{
         partId: string;
@@ -5009,7 +5009,7 @@ class ApiClient {
       freightCharges?: number;
       grandTotal?: number;
       tax?: number;
-      taxPercentage?: number;
+      taxPercentage?: number | null;
       accountId?: string;
       bankAccountId?: string;
       cashAccountId?: string;

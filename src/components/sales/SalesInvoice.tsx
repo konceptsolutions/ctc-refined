@@ -4794,8 +4794,9 @@ export const SalesInvoice = ({
           overallDiscount: discount,
           freightCharges,
           tax: calculateTax(),
+          // null (not undefined) so editing back to Without GST clears the stored rate.
           taxPercentage:
-            taxType === "With GST" ? getCurrentGstRate() : undefined,
+            taxType === "With GST" ? getCurrentGstRate() : null,
           totalAmount: grandTotal,
           items: invoiceItems.map((i) => ({
             partId: i.partId,
@@ -4881,7 +4882,8 @@ export const SalesInvoice = ({
           overallDiscount: discount,
           freightCharges,
           tax: resolvedTax,
-          taxPercentage: resolvedTaxPercentage,
+          // null (not undefined) so editing back to Without GST clears the stored rate.
+          taxPercentage: resolvedTaxPercentage ?? null,
           grandTotal,
           ...paymentPayload,
         });

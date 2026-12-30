@@ -1,0 +1,57 @@
+{
+ "item": {
+  "id": "b4771006-0328-4871-b1f2-aa313fe1a919",
+  "invoiceId": "6ce6d682-85e8-4ccd-a679-371acc1ae76a",
+  "partId": "b57c070a-e2e1-43af-a0a6-796725c04430",
+  "partNo": "4N7693C",
+  "description": "CRANKSHAFT ASSLY.",
+  "orderedQty": 1,
+  "deliveredQty": 1,
+  "pendingQty": 0,
+  "unitPrice": 180000,
+  "discount": 0,
+  "lineTotal": 180000,
+  "grade": "A",
+  "brand": "CTC",
+  "origin": null,
+  "createdAt": "2026-08-30T13:56:32.625Z",
+  "avgCost": 82744,
+  "useUnlocatedStock": false
+ },
+ "ves": [
+  {
+   "id": "7ed835d8-fff2-4c61-b642-0f54753dcf7e",
+   "voucherId": "v_1788098198257_jv",
+   "accountId": "f1959c05-f863-4d8e-9547-21a46823b8e8",
+   "accountName": "101001-Inventory",
+   "description": "INV: 417 - 4N7693C (REHMAN TRADERS.)",
+   "debit": 0,
+   "credit": 82744,
+   "sortOrder": 2,
+   "supplierId": null,
+   "customerId": null,
+   "employeeId": null,
+   "createdAt": "2026-08-30T13:56:38.259Z",
+   "deletedAt": null,
+   "adjustmentId": null,
+   "salesInvoiceId": "6ce6d682-85e8-4ccd-a679-371acc1ae76a"
+  },
+  {
+   "id": "931128eb-570b-4829-91c3-c695f81e8832",
+   "voucherId": "v_1788098198257_jv",
+   "accountId": "7317f7cd-6f52-45e1-87b6-4ea10dcb50a0",
+   "accountName": "901001-Cost Inventory",
+   "description": "INV: 417 - 4N7693C (REHMAN TRADERS.)",
+   "debit": 82744,
+   "credit": 0,
+   "sortOrder": 5,
+   "supplierId": null,
+   "customerId": null,
+   "employeeId": null,
+   "createdAt": "2026-08-30T13:56:38.259Z",
+   "deletedAt": null,
+   "adjustmentId": null,
+   "salesInvoiceId": "6ce6d682-85e8-4ccd-a679-371acc1ae76a"
+  }
+ ]
+}
